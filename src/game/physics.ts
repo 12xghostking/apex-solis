@@ -330,13 +330,13 @@ export function computeAiInput(
   if (distToStall > 0.5) distToStall -= 1;
   const distToStallMeters = distToStall * track.totalLength;
 
-  // Steer cleanly onto pit apron through the wide Pit Entry opening (0.902..0.924) OR keep navigating if already on pit lane!
-  const inEntryWindow = qFrac >= track.pitStartFrac && qFrac <= track.pitWallStartFrac + 0.004;
+  // Steer cleanly onto pit apron through the wide OPEN Pit Entry (before wall starts) OR keep navigating inside pit lane!
+  const inEntryWindow = qFrac >= track.pitStartFrac && qFrac < track.pitWallStartFrac - 0.002;
   const commitPitEntry =
     wantPit && (racer.inPitLane || inEntryWindow);
 
   if (commitPitEntry) {
-    const lookPt = track.sampleAtS(racer.s + 22);
+    const lookPt = track.sampleAtS(racer.s + (racer.inPitLane ? 14 : 18));
     const pitTarget = lookPt.pos.clone().addScaledVector(lookPt.right, lookPt.maxLateral + 4.8);
     const toPit = new THREE.Vector3().subVectors(pitTarget, racer.pos);
     const desiredYaw = Math.atan2(-toPit.x, -toPit.z);
@@ -362,6 +362,29 @@ export function computeAiInput(
     };
   }
 
+  // Exiting pit lane after a repair: stay dead-center down pit road past the end of the pit wall, THEN merge left!
+  if (racer.inPitLane) {
+    const noseFrac = track.sampleAtS(racer.s + 6).frac;
+    const wallStillBeside = track.isOnPitWall(qFrac) || track.isOnPitWall(noseFrac);
+    const pitLook = track.sampleAtS(racer.s + (wallStillBeside ? 14 : 20));
+    const exitLane = wallStillBeside
+      ? pitLook.maxLateral + 4.8
+      : Math.max(pitLook.halfWidth * 0.72, pitLook.maxLateral - 6.0);
+    const exitPt = pitLook.pos.clone().addScaledVector(pitLook.right, exitLane);
+    const toExit = new THREE.Vector3().subVectors(exitPt, racer.pos);
+    const desiredYaw = Math.atan2(-toExit.x, -toExit.z);
+    let yawErr = desiredYaw - racer.yaw;
+    while (yawErr > Math.PI) yawErr -= Math.PI * 2;
+    while (yawErr < -Math.PI) yawErr += Math.PI * 2;
+    return {
+      throttle: wallStillBeside ? 0.95 : 0.75,
+      brake: 0,
+      steer: THREE.MathUtils.clamp(-yawErr * 2.6, -1, 1),
+      handbrake: false,
+      boost: false,
+    };
+  }
+
   racer.aiLaneTimer -= dt;
   if (racer.aiLaneTimer <= 0) {
     racer.aiLaneTimer = 0.65 + Math.random() * 0.95; // fierce rapid lane switches
@@ -375,33 +398,27 @@ export function computeAiInput(
   const sNear = track.sampleAtS(racer.s + lookAheadDist);
   const sFar = track.sampleAtS(racer.s + farDist);
 
-  // If exiting pit lane after a stop, merge swiftly back left onto the track!
-  let targetLane: number;
-  if (racer.inPitLane) {
-    targetLane = sNear.halfWidth * 0.3;
-  } else {
-    // Hard apex diving & tight pack drafting
-    const apexBias = THREE.MathUtils.clamp(sNear.curvature * 195, -1, 1) * (sNear.halfWidth * 0.78);
-    targetLane = racer.aiPreferredLane * 0.3 + apexBias * 0.7;
+  // Hard apex diving & tight pack drafting
+  const apexBias = THREE.MathUtils.clamp(sNear.curvature * 195, -1, 1) * (sNear.halfWidth * 0.78);
+  let targetLane = racer.aiPreferredLane * 0.3 + apexBias * 0.7;
 
-    // Aggressive late overtaking + defensive blocking against player behind!
-    for (const other of allRacers) {
-      if (other.id === racer.id) continue;
-      let ds = other.s - racer.s;
-      if (ds < -track.totalLength * 0.5) ds += track.totalLength;
-      if (ds > track.totalLength * 0.5) ds -= track.totalLength;
-      if (other.crashed && ds > 2 && ds < 26 && Math.abs(other.lateral - targetLane) < 3.4) {
-        targetLane += other.lateral > targetLane ? -4.8 : 4.8;
-      } else if (ds > 2 && ds < 12 && Math.abs(other.lateral - targetLane) < 2.2) {
-        // Razor-close late pass moves!
-        targetLane += other.lateral > targetLane ? -2.8 : 2.8;
-      } else if (!isAttract && other.playerSlot >= 0 && ds < -3 && ds > -18 && Math.abs(other.lateral - racer.lateral) < 4.2) {
-        // Defensive block! Shift toward the player's lane to make them fight for the overtake!
-        targetLane = THREE.MathUtils.lerp(targetLane, other.lateral, 0.32);
-      }
+  // Aggressive late overtaking + defensive blocking against player behind!
+  for (const other of allRacers) {
+    if (other.id === racer.id) continue;
+    let ds = other.s - racer.s;
+    if (ds < -track.totalLength * 0.5) ds += track.totalLength;
+    if (ds > track.totalLength * 0.5) ds -= track.totalLength;
+    if (other.crashed && ds > 2 && ds < 26 && Math.abs(other.lateral - targetLane) < 3.4) {
+      targetLane += other.lateral > targetLane ? -4.8 : 4.8;
+    } else if (ds > 2 && ds < 12 && Math.abs(other.lateral - targetLane) < 2.2) {
+      // Razor-close late pass moves!
+      targetLane += other.lateral > targetLane ? -2.8 : 2.8;
+    } else if (!isAttract && other.playerSlot >= 0 && ds < -3 && ds > -18 && Math.abs(other.lateral - racer.lateral) < 4.2) {
+      // Defensive block! Shift toward the player's lane to make them fight for the overtake!
+      targetLane = THREE.MathUtils.lerp(targetLane, other.lateral, 0.32);
     }
-    targetLane = THREE.MathUtils.clamp(targetLane, -sNear.halfWidth + 1.4, sNear.halfWidth - 1.4);
   }
+  targetLane = THREE.MathUtils.clamp(targetLane, -sNear.halfWidth + 1.4, sNear.halfWidth - 1.4);
 
   const targetPt = sNear.pos.clone().addScaledVector(sNear.right, targetLane);
   const toTarget = new THREE.Vector3().subVectors(targetPt, racer.pos);
@@ -507,10 +524,13 @@ export function stepRacerPhysics(
       racer.tireWear = 100;
       racer.nitro = 100;
       racer.pitHint = null;
-      // Launch crisply out of pit box!
+      // Launch crisply straight down pit lane out of box!
       const st = track.samples[racer.sampleIndex];
+      racer.yaw = Math.atan2(-st.tangent.x, -st.tangent.z);
+      racer.angularVel = 0;
       racer.vel.copy(st.tangent).multiplyScalar(18);
       racer.speed = 18;
+      syncRacerOrientation(racer, 1);
       events.onPitComplete?.(racer);
     }
     return;
@@ -1120,8 +1140,9 @@ export function resolveCarCollisions(
     for (let j = i + 1; j < racers.length; j++) {
       const a = racers[i];
       const b = racers[j];
-      // Brief post-reset invulnerability lets players rejoin pack cleanly
-      if (a.invulnTimer > 0 || b.invulnTimer > 0) continue;
+      // Brief post-reset invulnerability lets players rejoin pack cleanly;
+      // ghost parked cars inside pit stalls so departing cars pass cleanly down pit road
+      if (a.invulnTimer > 0 || b.invulnTimer > 0 || a.pitActive || b.pitActive) continue;
       const dx = b.pos.x - a.pos.x;
       const dz = b.pos.z - a.pos.z;
       const dy = Math.abs(b.pos.y - a.pos.y);
@@ -1155,7 +1176,7 @@ export function resolveCarCollisions(
         );
         events.onCarHit?.(a, b, hitPos, Math.min(1, impact / 18));
 
-        if (canDrive) {
+        if (canDrive && !a.inPitLane && !b.inPitLane) {
           const hitWreck = a.crashed || b.crashed;
           const speedMax = Math.max(Math.abs(a.speed), Math.abs(b.speed));
           // On Solis 500 Speedway: minor pack touches trigger chain-reaction "Big One" pileups!
