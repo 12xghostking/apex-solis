@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>APEX SOLIS — 3D Coastal Grand Prix</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,500;0,600;0,700;1,700&family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <main class="stage" id="app">
+      <!-- Live 3D WebGL Canvas -->
+      <canvas
+        id="game-canvas"
+        class="game-canvas"
+        role="img"
+        aria-label="APEX SOLIS 3D racing circuit with sculpted GT supercars, volumetric mist, motion blur, and split-screen multiplayer up to 3 players."
+      ></canvas>
+
+      <!-- Subtle boost speed-lines overlay (1P) -->
+      <div id="speed-lines" class="speed-lines" aria-hidden="true"></div>
+
+      <!-- Subtle vignette -->
+      <div class="vignette" aria-hidden="true"></div>
+
+      <!-- TITLE OVERLAY (live attract mode runs behind!) -->
+      <section id="title-overlay" class="title-overlay" aria-label="Apex Solis race setup">
+        <div class="title-top">
+          <div class="title-top-row">
+            <div class="brand-badge">GRAND PRIX • VOLUMETRIC 3D • 1–3P SPLIT-SCREEN</div>
+            <div id="gamepad-status" class="gamepad-status" aria-live="polite"></div>
+          </div>
+          <h1 class="brand-title">APEX <span>SOLIS</span></h1>
+          <p class="brand-sub">Volumetric mist, speed motion blur, high-res procedural surfaces, and local 1–3 player split-screen with full controller support.</p>
+        </div>
+
+        <div class="title-panel glass-panel">
+          <div class="selector-group">
+            <div class="selector-label">CIRCUIT</div>
+            <div id="track-selector" class="card-grid tracks-grid" role="radiogroup" aria-label="Select circuit"></div>
+          </div>
+
+          <div class="selector-group">
+            <div class="selector-label">GT MACHINE (P1)</div>
+            <div id="car-selector" class="card-grid cars-grid" role="radiogroup" aria-label="Select car"></div>
+          </div>
+
+          <div class="title-actions">
+            <div class="mode-row" role="radiogroup" aria-label="Player count">
+              <button type="button" data-players="1" class="mode-btn active" role="radio" aria-checked="true">1P</button>
+              <button type="button" data-players="2" class="mode-btn" role="radio" aria-checked="false">2P SPLIT</button>
+              <button type="button" data-players="3" class="mode-btn" role="radio" aria-checked="false">3P SPLIT</button>
+            </div>
+            <div class="trans-row" role="radiogroup" aria-label="Transmission mode">
+              <button type="button" data-trans="auto" class="trans-btn active" role="radio" aria-checked="true">AUTO</button>
+              <button type="button" data-trans="manual" class="trans-btn" role="radio" aria-checked="false">MANUAL + CLUTCH</button>
+            </div>
+            <button id="btn-start" type="button" class="btn-race">
+              <span>RACE NOW</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div id="controls-strip" class="controls-strip" aria-label="Controls">
+              <span><kbd>WASD</kbd>/<kbd>Arrows</kbd> Drive</span>
+              <span><kbd>Space</kbd> Drift</span>
+              <span><kbd>Shift</kbd> Nitro</span>
+              <span><kbd>C</kbd> Cam</span>
+              <span><kbd>Pad</kbd> Ready</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- IN-RACE HUD (1P classic mode) -->
+      <section id="race-hud" class="race-hud hidden" aria-label="Race telemetry">
+        <div class="hud-top-left glass-chip">
+          <div class="hud-pos-block">
+            <span class="hud-micro">POS</span>
+            <div class="hud-pos">
+              <span id="hud-pos-val">4</span><small id="hud-pos-total">/6</small>
+            </div>
+          </div>
+          <div class="hud-divider"></div>
+          <div class="hud-lap-block">
+            <span class="hud-micro">LAP</span>
+            <div class="hud-lap">
+              <span id="hud-lap-val">1</span><small id="hud-lap-total">/3</small>
+            </div>
+          </div>
+          <div class="hud-divider"></div>
+          <div class="hud-time-block">
+            <div class="hud-time-row">
+              <span class="hud-micro">TIME</span>
+              <span id="hud-race-time" class="mono">00:00.00</span>
+            </div>
+            <div class="hud-time-row">
+              <span class="hud-micro">BEST</span>
+              <span id="hud-best-lap" class="mono muted">--:--.--</span>
+            </div>
+            <div id="hud-split-delta" class="hud-delta hidden"></div>
+          </div>
+        </div>
+
+        <div class="hud-top-right">
+          <div class="minimap-wrap glass-chip">
+            <canvas id="minimap-canvas" width="144" height="144" aria-label="Track minimap"></canvas>
+          </div>
+          <div class="hud-icon-bar">
+            <button id="btn-cam" type="button" class="icon-btn" title="Cycle camera (C)" aria-label="Cycle camera view">
+              <svg viewBox="0 0 24 24"><path d="M4 7h3l2-2h6l2 2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Zm8 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+              <span id="cam-badge">CH</span>
+            </button>
+            <button id="btn-mute" type="button" class="icon-btn" title="Mute / Unmute (M)" aria-label="Toggle sound">
+              <svg id="icon-sound-on" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Zm4.5 3.5a5 5 0 0 1 0 7m3-9.5a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <svg id="icon-sound-off" class="hidden" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Zm5 4 5 6m0-6-5 6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button id="btn-respawn" type="button" class="icon-btn" title="Reset car (R)" aria-label="Reset car on track">
+              <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.6L4 9m0-5v5h5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button id="btn-pause" type="button" class="icon-btn" title="Pause (P)" aria-label="Pause race">
+              <svg viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="countdown-display" class="countdown-display hidden" aria-live="assertive">3</div>
+        <div id="banner-toast" class="banner-toast hidden" aria-live="polite"></div>
+
+        <div class="hud-center-lower">
+          <div id="gear-warning-pill" class="alert-pill warn hidden"></div>
+          <div id="wrong-way-pill" class="alert-pill danger hidden">WRONG WAY</div>
+          <div id="slipstream-pill" class="alert-pill cyan hidden">SLIPSTREAM</div>
+          <div id="offtrack-pill" class="alert-pill warn hidden">OFF TRACK</div>
+          <div id="drift-pill" class="drift-pill hidden">
+            <span class="drift-label">DRIFT</span>
+            <span id="drift-score" class="mono">+0</span>
+            <span id="drift-tier-dots" class="tier-dots">
+              <i></i><i></i><i></i>
+            </span>
+          </div>
+        </div>
+
+        <div class="hud-bottom-right">
+          <div class="cluster glass-chip">
+            <svg class="rpm-svg" viewBox="0 0 200 120" aria-hidden="true">
+              <path class="rpm-track" d="M 22 104 A 78 78 0 0 1 178 104" />
+              <path id="rpm-arc" class="rpm-fill" d="M 22 104 A 78 78 0 0 1 178 104" />
+            </svg>
+            <div class="cluster-center">
+              <div id="shift-prompt" class="shift-prompt hidden">SHIFT ▲</div>
+              <div id="hud-speed" class="speed-num mono">0</div>
+              <div class="speed-unit">KM/H</div>
+            </div>
+            <div class="trans-badge" id="hud-trans-badge">AUTO</div>
+            <div class="gear-badge">
+              <span class="hud-micro">G</span>
+              <span id="hud-gear" class="mono">1</span>
+            </div>
+            <div id="clutch-wrap" class="clutch-wrap hidden">
+              <div class="nitro-head">
+                <span class="hud-micro">CLUTCH</span>
+                <span id="hud-clutch-val" class="mono">ENG</span>
+              </div>
+              <div class="clutch-bar">
+                <div id="hud-clutch-fill" class="clutch-fill" style="transform: scaleX(0)"></div>
+              </div>
+            </div>
+            <div class="nitro-wrap">
+              <div class="nitro-head">
+                <span class="hud-micro">NITRO</span>
+                <span id="hud-nitro-val" class="mono">40%</span>
+              </div>
+              <div class="nitro-bar">
+                <div id="hud-nitro-fill" class="nitro-fill" style="transform: scaleX(0.4)"></div>
+              </div>
+            </div>
+            <div id="manual-hint" class="manual-hint hidden">
+              <kbd>F</kbd>/<kbd>LB</kbd> Clutch · <kbd>Q</kbd>/<kbd>X</kbd> Dn · <kbd>E</kbd>/<kbd>RB</kbd> Up
+            </div>
+          </div>
+        </div>
+
+        <!-- Mobile / Coarse Pointer Touch Controls -->
+        <div class="touch-controls" aria-label="Touch driving controls">
+          <div class="touch-left">
+            <button type="button" class="touch-btn" id="touch-left" aria-label="Steer left">◀</button>
+            <button type="button" class="touch-btn" id="touch-right" aria-label="Steer right">▶</button>
+          </div>
+          <div class="touch-right">
+            <button type="button" class="touch-btn touch-nitro" id="touch-boost" aria-label="Nitro boost">⚡</button>
+            <button type="button" class="touch-btn touch-drift" id="touch-drift" aria-label="Drift">DRIFT</button>
+            <button type="button" class="touch-btn touch-brake" id="touch-brake" aria-label="Brake">BRK</button>
+            <button type="button" class="touch-btn touch-gas" id="touch-gas" aria-label="Accelerate">GAS</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- SPLIT-SCREEN HUD (2P & 3P mode) -->
+      <section id="split-hud" class="split-hud hidden" aria-label="Split-screen race telemetry">
+        <div id="split-panes" class="split-panes"></div>
+        <div id="split-countdown" class="countdown-display hidden" aria-live="assertive">3</div>
+        <div class="split-top-actions">
+          <span id="split-clock" class="split-clock mono glass-chip">00:00.00</span>
+          <button id="split-btn-mute" type="button" class="icon-btn" aria-label="Toggle sound" title="Mute (M)">🔊</button>
+          <button id="split-btn-pause" type="button" class="icon-btn" aria-label="Pause race" title="Pause (P)">⏸</button>
+        </div>
+      </section>
+
+      <!-- Native accessible Pause Dialog -->
+      <dialog id="pause-dialog" class="game-dialog" aria-labelledby="pause-title">
+        <h1 id="pause-title" class="dialog-title">RACE PAUSED</h1>
+        <p class="dialog-sub">Adjust graphics quality (bloom &amp; motion blur) or jump back in.</p>
+
+        <div class="dialog-field">
+          <span class="selector-label">TRANSMISSION</span>
+          <div class="pill-row pill-row-2">
+            <button type="button" data-trans="auto" class="pill-btn trans-btn active">Automatic</button>
+            <button type="button" data-trans="manual" class="pill-btn trans-btn">Manual + Clutch</button>
+          </div>
+        </div>
+
+        <div class="dialog-field">
+          <span class="selector-label">GRAPHICS QUALITY</span>
+          <div id="quality-selector" class="pill-row">
+            <button type="button" data-quality="high" class="pill-btn active">High (Bloom + Blur)</button>
+            <button type="button" data-quality="balanced" class="pill-btn">Balanced (Blur)</button>
+            <button type="button" data-quality="fast" class="pill-btn">Fast</button>
+          </div>
+        </div>
+
+        <div class="pad-diag">
+          <div class="pad-diag-head">
+            <span class="selector-label">CONTROLLER TEST</span>
+            <span id="pad-diag-name" class="mono muted">Press any controller button…</span>
+          </div>
+          <div class="pad-diag-grid">
+            <div><small>STR</small><div class="diag-bar"><i id="diag-steer" class="center-bar"></i></div></div>
+            <div><small>GAS</small><div class="diag-bar"><i id="diag-gas"></i></div></div>
+            <div><small>BRK</small><div class="diag-bar"><i id="diag-brk"></i></div></div>
+          </div>
+          <div id="pad-diag-raw" class="pad-diag-raw mono muted">A0: 0.00 · A1: 0.00 · A2: 0.00 · BTN: —</div>
+        </div>
+
+        <form method="dialog" class="dialog-actions">
+          <button value="resume" class="btn-primary" autofocus>Resume</button>
+          <button value="restart" class="btn-secondary">Restart Race</button>
+          <button value="title" class="btn-ghost">Exit to Garage</button>
+        </form>
+      </dialog>
+
+      <!-- Native accessible Finish / Results Dialog -->
+      <dialog id="finish-dialog" class="game-dialog finish-dialog" aria-labelledby="finish-title">
+        <div class="finish-header">
+          <span id="finish-badge" class="finish-badge">CHECKERED FLAG</span>
+          <h1 id="finish-title" class="dialog-title">P1 VICTORY</h1>
+          <p id="finish-record" class="record-note hidden">★ NEW CIRCUIT RECORD ★</p>
+        </div>
+
+        <div class="results-stats">
+          <div>
+            <span class="hud-micro">TOTAL TIME</span>
+            <strong id="res-total-time" class="mono">00:00.00</strong>
+          </div>
+          <div>
+            <span class="hud-micro">BEST LAP</span>
+            <strong id="res-best-lap" class="mono">00:00.00</strong>
+          </div>
+          <div>
+            <span class="hud-micro">DRIFT PTS</span>
+            <strong id="res-drift-pts" class="mono">0</strong>
+          </div>
+        </div>
+
+        <ol id="results-table" class="results-list"></ol>
+
+        <form method="dialog" class="dialog-actions">
+          <button value="again" class="btn-primary" autofocus>Race Again</button>
+          <button value="title" class="btn-secondary">Change Track / Mode</button>
+        </form>
+      </dialog>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
