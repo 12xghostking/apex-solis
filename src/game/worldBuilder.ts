@@ -536,9 +536,9 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
     if (!s.onBridge) continue;
     for (const side of [-1, 1]) {
       dummy.position.set(
-        s.pos.x + s.right.x * (maxLat * 0.65 * side),
+        s.pos.x + s.right.x * (s.maxLateral * 0.65 * side),
         s.pos.y - 22.5,
-        s.pos.z + s.right.z * (maxLat * 0.65 * side)
+        s.pos.z + s.right.z * (s.maxLateral * 0.65 * side)
       );
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
@@ -905,11 +905,12 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
   for (let i = 0; i < track.samples.length; i += 5) {
     const s = track.samples[i];
     if (s.inTunnel || s.absCurvature < 0.0115) continue;
-    // Place on the outside of the turn
+    // Place on the outside of the turn (uses dynamic s.maxLateral for 4x start funnel!)
     const outsideSign = s.curvature > 0 ? -1 : 1;
+    if (outsideSign === 1 && track.isInPitZone(s.frac)) continue;
     const pos = s.pos
       .clone()
-      .addScaledVector(s.right, outsideSign * (maxLat + 1.15))
+      .addScaledVector(s.right, outsideSign * (s.maxLateral + 1.15))
       .addScaledVector(s.up, 2.05);
     const lookDir = s.tangent.clone().negate();
     const rotMat = new THREE.Matrix4().makeBasis(
@@ -948,7 +949,9 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
     if (!pal.isNight && !s.onBridge && i % 24 !== 0) continue;
     const sides = pal.isNight || s.onBridge ? [-1, 1] : [i % 48 === 0 ? -1 : 1];
     for (const side of sides) {
-      const base = s.pos.clone().addScaledVector(s.right, side * (maxLat + 1.0));
+      // Keep pit lane side clear of trackside light poles inside pit zone!
+      if (side === 1 && track.isInPitZone(s.frac)) continue;
+      const base = s.pos.clone().addScaledVector(s.right, side * (s.maxLateral + 1.0));
       const q = new THREE.Quaternion().setFromRotationMatrix(
         new THREE.Matrix4().makeBasis(s.right, new THREE.Vector3(0, 1, 0), new THREE.Vector3().crossVectors(s.right, new THREE.Vector3(0, 1, 0)).normalize())
       );
@@ -974,14 +977,16 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
     group.add(poles, lamps);
   }
 
-  // Helper: guarantee zero scenery/buildings/trees ever overlap ANY track segment
-  const isClearOfTrack = (x: number, z: number, minClearance: number): boolean => {
-    const minSq = minClearance * minClearance;
+  // Helper: guarantee zero scenery/buildings/trees ever overlap ANY track segment (respects 4x funnel & pit lane!)
+  const isClearOfTrack = (x: number, z: number, extraClearance: number): boolean => {
     for (let k = 0; k < track.samples.length; k += 2) {
-      const p = track.samples[k].pos;
-      const dx = x - p.x;
-      const dz = z - p.z;
-      if (dx * dx + dz * dz < minSq) return false;
+      const sk = track.samples[k];
+      const dx = x - sk.pos.x;
+      const dz = z - sk.pos.z;
+      const onPitSide = dx * sk.right.x + dz * sk.right.z > 0;
+      const pitPad = onPitSide && track.def.hasPitLane && track.isInPitZone(sk.frac) ? 10.5 : 0;
+      const minC = sk.maxLateral + pitPad + extraClearance;
+      if (dx * dx + dz * dz < minC * minC) return false;
     }
     return true;
   };
@@ -1023,13 +1028,13 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
       if (side === 1 && track.isInPitZone(s.frac)) continue;
       const rnd = seeded(i * 13.7 + side * 41);
       if (rnd < 0.34) continue;
-      const offset = maxLat + 4.5 + seeded(i * 5.3 + side * 17) * 26;
+      const offset = s.maxLateral + 4.5 + seeded(i * 5.3 + side * 17) * 26;
       const pos = s.pos.clone().addScaledVector(s.right, side * offset);
       // Drop gently down the cliff outside
-      const drop = Math.max(0, (offset - maxLat - 4.5) * 0.48);
+      const drop = pal.hasWater ? Math.max(0, (offset - s.maxLateral - 4.5) * 0.48) : 0;
       pos.y -= drop;
       if (pal.hasWater && pos.y < pal.waterLevel + 0.8) continue;
-      if (!isClearOfTrack(pos.x, pos.z, maxLat + 4.0)) continue;
+      if (!isClearOfTrack(pos.x, pos.z, 4.0)) continue;
 
       const scale = 0.78 + seeded(i * 9.1 + side) * 0.85;
       dummy.position.set(pos.x, pos.y + 2.0 * scale, pos.z);
@@ -1089,7 +1094,7 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
       const d = w * (0.7 + seeded(i * 1.3) * 0.5);
       const halfDiag = Math.hypot(w, d) * 0.5;
       // Strict clearance from ALL parts of the circuit!
-      if (!isClearOfTrack(x, z, maxLat + halfDiag + 18)) continue;
+      if (!isClearOfTrack(x, z, halfDiag + 18)) continue;
 
       const h = isInner ? 48 + seeded(i * 2.2) * 70 : 65 + seeded(i * 6.7) * 115;
       dummy.position.set(x, pal.waterLevel + h * 0.5 - 2, z);
@@ -1134,7 +1139,7 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
       const w = 10 + seeded(i * 3.3) * 8;
       const h = 6 + seeded(i * 1.9) * 6;
       const d = 8 + seeded(i * 6.2) * 7;
-      if (!isClearOfTrack(pos.x, pos.z, maxLat + Math.hypot(w, d) * 0.5 + 8)) {
+      if (!isClearOfTrack(pos.x, pos.z, Math.hypot(w, d) * 0.5 + 8)) {
         dummy.scale.set(0.001, 0.001, 0.001);
         dummy.updateMatrix();
         villas.setMatrixAt(i, dummy.matrix);
@@ -1488,10 +1493,11 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
   const archBannerMat = trackMat(
     new THREE.MeshBasicMaterial({ map: textures.sectorBannerMap, side: THREE.DoubleSide })
   );
-  const archBannerGeo = trackGeo(new THREE.PlaneGeometry((maxLat + 0.4) * 2, 1.8));
   for (const frac of archFracs) {
     const s = track.samples[Math.floor(frac * track.samples.length)];
     if (s.inTunnel) continue;
+    const archMaxLat = s.maxLateral;
+    const archBannerGeo = trackGeo(new THREE.PlaneGeometry((archMaxLat + 0.4) * 2, 1.8));
     const arch = new THREE.Group();
     arch.position.copy(s.pos);
     arch.quaternion.setFromRotationMatrix(
@@ -1499,12 +1505,12 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
     );
     const pGeo = trackGeo(new THREE.BoxGeometry(0.7, 9.2, 0.7));
     const pL = new THREE.Mesh(pGeo, archMat);
-    pL.position.set(-maxLat - 0.6, 4.6, 0);
+    pL.position.set(-archMaxLat - 0.6, 4.6, 0);
     const pR = new THREE.Mesh(pGeo, archMat);
-    pR.position.set(maxLat + 0.6, 4.6, 0);
-    const top = new THREE.Mesh(trackGeo(new THREE.BoxGeometry((maxLat + 1.1) * 2, 1.1, 0.85)), archMat);
+    pR.position.set(archMaxLat + 0.6, 4.6, 0);
+    const top = new THREE.Mesh(trackGeo(new THREE.BoxGeometry((archMaxLat + 1.1) * 2, 1.1, 0.85)), archMat);
     top.position.set(0, 8.9, 0);
-    const strip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry((maxLat + 0.9) * 2, 0.25, 0.92)), archStripMat);
+    const strip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry((archMaxLat + 0.9) * 2, 0.25, 0.92)), archStripMat);
     strip.position.set(0, 8.5, 0);
     const sBanner = new THREE.Mesh(archBannerGeo, archBannerMat);
     sBanner.position.set(0, 9.0, 0.48);
