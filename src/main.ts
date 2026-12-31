@@ -555,6 +555,11 @@ qualityBtns.forEach((btn) => {
   });
 });
 
+// Always detect touch screens (including iPadOS Desktop Mode Safari!)
+if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
+  document.documentElement.classList.add('is-touch');
+}
+
 // Touch controls
 function bindTouchHold(id: string, onChange: (down: boolean) => void): void {
   const el = document.getElementById(id);
