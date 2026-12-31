@@ -81,7 +81,7 @@ export class RacingEngine {
       return 'auto';
     }
   })();
-  private quality: GraphicsQuality = 'high';
+  private quality: GraphicsQuality = 'fast';
   private phase: GamePhase = 'title';
   private reducedMotion = false;
   private pendingShiftUp: [boolean, boolean, boolean] = [false, false, false];
@@ -145,11 +145,11 @@ export class RacingEngine {
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(1.0);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.enabled = false;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
@@ -158,8 +158,8 @@ export class RacingEngine {
     this.scene.add(this.hemiLight);
 
     this.sunLight = new THREE.DirectionalLight('#fff2dc', 1.72);
-    this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(4096, 4096);
+    this.sunLight.castShadow = false;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 15;
     this.sunLight.shadow.camera.far = 210;
     const d = 38;
