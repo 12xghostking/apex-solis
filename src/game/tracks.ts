@@ -99,7 +99,7 @@ export interface BuiltTrack {
   pitWallEndFrac: number;
   pitCenterLat: number;
   pitOuterLat: number;
-  pitStallFracs: [number, number, number]; // assigned stall fracs for P1, P2, P3!
+  pitStallFracs: number[]; // assigned stall fracs for ALL racers (20 on Solis 500!)
   isInPitZone: (frac: number) => boolean;
   isOnPitWall: (frac: number) => boolean;
   queryClosest: (pos: THREE.Vector3, hintIndex?: number) => TrackQueryResult;
@@ -452,14 +452,21 @@ export function buildTrack(id: TrackId, sampleCount = 840): BuiltTrack {
   const halfWidth = def.roadWidth * 0.5;
   const maxLateral = halfWidth + def.runoffWidth;
 
-  // Pit lane dimensions on right/inside edge of start/finish straight (Solis 500!)
-  const pitStartFrac = 0.895;
-  const pitEndFrac = 0.118;
+  // Pit lane dimensions on right/inside edge of start/finish straight (Solis 500: 20 full stalls!)
+  const pitStartFrac = 0.902;
+  const pitEndFrac = 0.142;
   const pitWallStartFrac = 0.922;
-  const pitWallEndFrac = 0.092;
+  const pitWallEndFrac = 0.122;
   const pitCenterLat = maxLateral + 4.8;
   const pitOuterLat = maxLateral + 9.2;
-  const pitStallFracs: [number, number, number] = [0.018, 0.042, 0.066];
+  const stallCount = Math.max(3, def.carCount ?? 6);
+  const pitStallFracs: number[] = [];
+  for (let i = 0; i < stallCount; i++) {
+    // Spread stalls cleanly around frontstretch from 0.934 -> wrapping past 0.0 -> 0.105
+    let f = 0.934 + (i / Math.max(1, stallCount - 1)) * 0.171;
+    if (f >= 1) f -= 1;
+    pitStallFracs.push(f);
+  }
   const isInPitZone = (frac: number): boolean =>
     Boolean(def.hasPitLane) && (frac >= pitStartFrac || frac <= pitEndFrac);
   const isOnPitWall = (frac: number): boolean =>

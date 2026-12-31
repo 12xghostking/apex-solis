@@ -214,8 +214,9 @@ export function createRacer(
     hasPrevSkid: false,
     aiPreferredLane: lat,
     aiLaneTimer: 1.5 + Math.random() * 2.5,
-    aiPaceFactor: 0.90 + (5 - gridSlot) * 0.022 + (Math.random() - 0.5) * 0.03,
-    aiAggression: 0.7 + Math.random() * 0.35,
+    // Bots are +10% faster & more aggressive!
+    aiPaceFactor: 1.06 + ((track.def.carCount ?? 6) - gridSlot) * 0.0055 + (Math.random() - 0.5) * 0.03,
+    aiAggression: 1.15 + Math.random() * 0.35,
   };
 
   syncRacerOrientation(racer, 1);
@@ -308,34 +309,90 @@ export function computeAiInput(
   playerRef: RacerState | null,
   isAttract: boolean
 ): InputState {
+  // Aggressive AI Pit-Stop decision: pit into YOUR OWN assigned box when damaged or tires worn!
+  const qFrac = racer.s / track.totalLength;
+  const wantPit =
+    !isAttract &&
+    Boolean(track.def.hasPitLane) &&
+    racer.pitCooldown <= 0 &&
+    !racer.crashed &&
+    (racer.health < 56 || racer.tireWear < 46);
+
+  const ownStallFrac = track.pitStallFracs[racer.id % track.pitStallFracs.length];
+  let distToStall = ownStallFrac - qFrac;
+  if (distToStall < -0.5) distToStall += 1;
+  if (distToStall > 0.5) distToStall -= 1;
+  const distToStallMeters = distToStall * track.totalLength;
+
+  // Steer cleanly onto pit apron through the wide Pit Entry opening (0.902..0.924) OR keep navigating if already on pit lane!
+  const inEntryWindow = qFrac >= track.pitStartFrac && qFrac <= track.pitWallStartFrac + 0.004;
+  const commitPitEntry =
+    wantPit && (racer.inPitLane || inEntryWindow);
+
+  if (commitPitEntry) {
+    const targetPitLat = racer.inPitLane ? track.pitCenterLat : track.pitCenterLat;
+    const lookPt = track.sampleAtS(racer.s + 22);
+    const pitTarget = lookPt.pos.clone().addScaledVector(lookPt.right, targetPitLat);
+    const toPit = new THREE.Vector3().subVectors(pitTarget, racer.pos);
+    const desiredYaw = Math.atan2(-toPit.x, -toPit.z);
+    let yawErr = desiredYaw - racer.yaw;
+    while (yawErr > Math.PI) yawErr -= Math.PI * 2;
+    while (yawErr < -Math.PI) yawErr += Math.PI * 2;
+    const steer = THREE.MathUtils.clamp(-yawErr * 2.5, -1, 1);
+
+    // Approach speed smoothly slows to stop inside assigned box!
+    let targetSpd = 26;
+    if (distToStallMeters < 55 && distToStallMeters > -4) {
+      targetSpd = THREE.MathUtils.clamp(distToStallMeters * 0.5, 4, 24);
+    }
+    if (distToStallMeters < 8.5 && distToStallMeters > -6) {
+      targetSpd = 0; // stop cleanly in own stall!
+    }
+    return {
+      throttle: racer.speed < targetSpd - 1.5 ? 0.85 : 0,
+      brake: racer.speed > targetSpd + 1.5 ? 0.95 : 0,
+      steer,
+      handbrake: false,
+      boost: false,
+    };
+  }
+
   racer.aiLaneTimer -= dt;
   if (racer.aiLaneTimer <= 0) {
-    racer.aiLaneTimer = 1.8 + Math.random() * 2.8;
-    racer.aiPreferredLane = (Math.random() - 0.5) * (track.halfWidth * 1.15);
+    racer.aiLaneTimer = 1.2 + Math.random() * 1.9; // faster aggressive lane switches
+    racer.aiPreferredLane = (Math.random() - 0.5) * (track.halfWidth * 1.32);
   }
 
   const speedMag = Math.max(12, Math.abs(racer.speed));
-  const lookAheadDist = THREE.MathUtils.clamp(speedMag * 0.58 + 14, 18, 46);
+  const lookAheadDist = THREE.MathUtils.clamp(speedMag * 0.56 + 14, 18, 46);
   const farDist = lookAheadDist + 24;
 
   const sNear = track.sampleAtS(racer.s + lookAheadDist);
   const sFar = track.sampleAtS(racer.s + farDist);
 
-  // Subtle apex cutting inside turns
-  const apexBias = THREE.MathUtils.clamp(sNear.curvature * 145, -1, 1) * (track.halfWidth * 0.52);
-  let targetLane = racer.aiPreferredLane * 0.45 + apexBias * 0.55;
+  // If exiting pit lane after a stop, merge swiftly back left onto the track!
+  let targetLane: number;
+  if (racer.inPitLane) {
+    targetLane = track.halfWidth * 0.35;
+  } else {
+    // Aggressive apex dive & tight pack drafting
+    const apexBias = THREE.MathUtils.clamp(sNear.curvature * 165, -1, 1) * (track.halfWidth * 0.62);
+    targetLane = racer.aiPreferredLane * 0.38 + apexBias * 0.62;
 
-  // Obstacle avoidance around nearby slower cars ahead
-  for (const other of allRacers) {
-    if (other.id === racer.id) continue;
-    let ds = other.s - racer.s;
-    if (ds < -track.totalLength * 0.5) ds += track.totalLength;
-    if (ds > track.totalLength * 0.5) ds -= track.totalLength;
-    if (ds > 2 && ds < 22 && Math.abs(other.lateral - targetLane) < 3.4) {
-      targetLane += other.lateral > targetLane ? -4.2 : 4.2;
+    // Aggressive late overtaking / side-by-side pack battle
+    for (const other of allRacers) {
+      if (other.id === racer.id) continue;
+      let ds = other.s - racer.s;
+      if (ds < -track.totalLength * 0.5) ds += track.totalLength;
+      if (ds > track.totalLength * 0.5) ds -= track.totalLength;
+      if (other.crashed && ds > 2 && ds < 28 && Math.abs(other.lateral - targetLane) < 3.6) {
+        targetLane += other.lateral > targetLane ? -4.5 : 4.5;
+      } else if (ds > 2 && ds < 16 && Math.abs(other.lateral - targetLane) < 2.6) {
+        targetLane += other.lateral > targetLane ? -3.4 : 3.4;
+      }
     }
+    targetLane = THREE.MathUtils.clamp(targetLane, -track.halfWidth + 1.8, track.halfWidth - 1.8);
   }
-  targetLane = THREE.MathUtils.clamp(targetLane, -track.halfWidth + 2.2, track.halfWidth - 2.2);
 
   const targetPt = sNear.pos.clone().addScaledVector(sNear.right, targetLane);
   const toTarget = new THREE.Vector3().subVectors(targetPt, racer.pos);
@@ -344,36 +401,34 @@ export function computeAiInput(
   while (yawErr > Math.PI) yawErr -= Math.PI * 2;
   while (yawErr < -Math.PI) yawErr += Math.PI * 2;
 
-  const steer = THREE.MathUtils.clamp(-yawErr * 2.25, -1, 1);
+  const steer = THREE.MathUtils.clamp(-yawErr * 2.55, -1, 1);
 
-  // Gentle rubber banding relative to player so pack feels alive & fair
+  // Bots are genuinely +10% faster and push hard to win!
   let rubber = 1.0;
   if (!isAttract && playerRef && !racer.isPlayer) {
     const gap = racer.totalProgress - playerRef.totalProgress;
-    if (gap > 85) rubber = 0.89;
-    else if (gap > 40) rubber = 0.94;
-    else if (gap < -90) rubber = 1.09;
-    else if (gap < -40) rubber = 1.04;
+    if (gap > 140) rubber = 0.96;
+    else if (gap < -60) rubber = 1.12;
   }
 
   const maxCurv = Math.max(sNear.absCurvature, sFar.absCurvature);
-  const cornerSpeed = Math.min(sNear.targetSpeed, sFar.targetSpeed) * racer.aiPaceFactor * rubber;
+  const cornerSpeed = Math.min(sNear.targetSpeed, sFar.targetSpeed) * racer.aiPaceFactor * rubber * 1.1;
   const wantBoost =
-    racer.nitro > 45 &&
-    maxCurv < 0.0085 &&
-    Math.abs(yawErr) < 0.14 &&
+    racer.nitro > 28 &&
+    maxCurv < 0.011 &&
+    Math.abs(yawErr) < 0.16 &&
     !isAttract;
 
   let throttle = 1;
   let brake = 0;
-  if (racer.speed > cornerSpeed + 5) {
-    throttle = 0.1;
-    brake = THREE.MathUtils.clamp((racer.speed - cornerSpeed) / 20, 0.25, 0.85);
-  } else if (racer.speed > cornerSpeed) {
-    throttle = 0.55;
+  if (racer.speed > cornerSpeed + 9) {
+    throttle = 0.2;
+    brake = THREE.MathUtils.clamp((racer.speed - cornerSpeed) / 22, 0.2, 0.78);
+  } else if (racer.speed > cornerSpeed + 3) {
+    throttle = 0.7;
   }
 
-  const handbrake = Math.abs(yawErr) > 0.58 && racer.speed > 34;
+  const handbrake = Math.abs(yawErr) > 0.62 && racer.speed > 36;
 
   return {
     throttle,
@@ -579,30 +634,32 @@ export function stepRacerPhysics(
   racer.onCurb = !racer.inPitLane && absLat > track.halfWidth - 0.3 && absLat <= track.halfWidth + 1.35;
   racer.offTrack = !racer.inPitLane && absLat > track.halfWidth + 1.25;
 
-  // Assigned Pit Stall detection for human players (ONLY your own team box triggers service!)
+  // Assigned Pit Stall detection for ALL 20 racers (players AND AI bots must pit in THEIR OWN box!)
   racer.pitHint = null;
-  if (track.def.hasPitLane && racer.playerSlot >= 0 && canDrive && racer.pitCooldown <= 0) {
+  if (track.def.hasPitLane && canDrive && racer.pitCooldown <= 0) {
+    const ownSlot = racer.id % track.pitStallFracs.length;
+    const ownFrac = track.pitStallFracs[ownSlot];
     if (racer.inPitLane) {
-      const ownSlot = Math.min(2, racer.playerSlot);
-      const ownFrac = track.pitStallFracs[ownSlot];
       let dOwn = Math.abs(qFrac - ownFrac);
       if (dOwn > 0.5) dOwn = 1 - dOwn;
       const distOwnMeters = dOwn * track.totalLength;
 
       let inWrongBox = false;
-      for (let b = 0; b < track.pitStallFracs.length; b++) {
-        if (b === ownSlot) continue;
-        let dOther = Math.abs(qFrac - track.pitStallFracs[b]);
-        if (dOther > 0.5) dOther = 1 - dOther;
-        if (dOther * track.totalLength < 7.5 && Math.abs(q.lateral - track.pitCenterLat) < 4.5) {
-          inWrongBox = true;
-          break;
+      if (racer.playerSlot >= 0) {
+        for (let b = 0; b < track.pitStallFracs.length; b++) {
+          if (b === ownSlot) continue;
+          let dOther = Math.abs(qFrac - track.pitStallFracs[b]);
+          if (dOther > 0.5) dOther = 1 - dOther;
+          if (dOther * track.totalLength < 7.5 && Math.abs(q.lateral - track.pitCenterLat) < 4.5) {
+            inWrongBox = true;
+            break;
+          }
         }
       }
 
       if (inWrongBox) {
         racer.pitHint = `WRONG STALL! GO TO BOX ${ownSlot + 1}`;
-      } else if (distOwnMeters < 8.5 && Math.abs(q.lateral - track.pitCenterLat) < 4.6) {
+      } else if (distOwnMeters < (racer.playerSlot >= 0 ? 8.5 : 10.5) && Math.abs(q.lateral - track.pitCenterLat) < 4.8) {
         if (Math.abs(racer.speed) < 22) {
           // Lock car into its team stall for 5.0 seconds!
           racer.pitActive = true;
@@ -616,14 +673,14 @@ export function stepRacerPhysics(
           syncRacerOrientation(racer, 1);
           events.onPitStart?.(racer);
           return;
-        } else {
+        } else if (racer.playerSlot >= 0) {
           racer.pitHint = `BOX ${ownSlot + 1} • BRAKE TO PIT!`;
         }
-      } else {
+      } else if (racer.playerSlot >= 0) {
         racer.pitHint = `PIT LANE • BOX ${ownSlot + 1}`;
       }
-    } else if (racer.health < 45 || racer.tireWear < 40) {
-      racer.pitHint = `DAMAGE! PIT RIGHT (BOX ${racer.playerSlot + 1})`;
+    } else if (racer.playerSlot >= 0 && (racer.health < 50 || racer.tireWear < 42)) {
+      racer.pitHint = `DAMAGE! PIT RIGHT (BOX ${ownSlot + 1})`;
     }
   }
 
@@ -728,13 +785,17 @@ export function stepRacerPhysics(
   }
   racer.isBoosting = manualBoost || racer.miniTurboTimer > 0;
 
-  // Compute longitudinal acceleration (real damage & NASCAR drafting effects!)
+  // Compute longitudinal acceleration:
+  // - Strong speed penalty on low HP forces smart pit stops!
+  // - AI bots run +10% faster to make packs aggressive & competitive!
   const surfaceDrag = racer.offTrack ? 1.85 : 1.0;
   const surfaceTopMult = racer.offTrack ? 0.72 : 1.0;
-  const healthMult = 0.78 + 0.22 * (racer.health / 100);
+  const healthNorm = THREE.MathUtils.clamp(racer.health / 100, 0, 1);
+  const healthMult = 0.34 + 0.66 * Math.pow(healthNorm, 0.85);
+  const aiBoostMult = racer.playerSlot < 0 ? 1.10 : 1.0;
   const pitSpeedCap = racer.inPitLane ? 0.44 : 1.0;
-  let topSpeed = racer.spec.topSpeed * surfaceTopMult * healthMult * pitSpeedCap;
-  let accelMult = healthMult;
+  let topSpeed = racer.spec.topSpeed * aiBoostMult * surfaceTopMult * healthMult * pitSpeedCap;
+  let accelMult = aiBoostMult * healthMult;
 
   if (manualBoost) {
     topSpeed *= 1.24 * (0.94 + racer.spec.boostPower * 0.08);

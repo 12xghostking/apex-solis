@@ -918,11 +918,11 @@ export class RacingEngine {
 
       stepRacerPhysics(r, input, this.racers, this.track, dt, this.raceClock, canDrive, events, this.transmission);
 
-      // Animate 3D Pit Crew Workers + emit air-gun sparks & tire puffs during 5s pit stop!
-      if (r.playerSlot >= 0 && this.world) {
-        const slot = Math.min(2, r.playerSlot);
-        this.world.setPitCrewActive(slot, r.pitActive, r.pitActive ? 1 - r.pitTimer / 5.0 : 0);
-        if (r.pitActive && this.vfx && Math.random() < 0.35) {
+      // Animate ALL 20 stalls' 3D Pit Crew Workers (players AND AI bots!) + air-gun sparks & puffs!
+      if (this.world && this.track.def.hasPitLane) {
+        const stallIdx = r.id % this.track.pitStallFracs.length;
+        this.world.setPitCrewActive(stallIdx, r.pitActive, r.pitActive ? 1 - r.pitTimer / 5.0 : 0);
+        if (r.pitActive && this.vfx && Math.random() < (r.playerSlot >= 0 ? 0.35 : 0.12)) {
           const sx = (Math.random() < 0.5 ? -1 : 1) * 1.35;
           const sz = (Math.random() < 0.5 ? -1 : 1) * 1.35;
           const wp = r.pos.clone().add(new THREE.Vector3(sx, 0.4, sz));

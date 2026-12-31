@@ -1309,10 +1309,31 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
     );
     group.add(entryBoard);
 
-    // Build the 3 Player Team Pit Stalls + 4 animated Pit Crew Workers each!
-    const teamColors = ['#e03131', '#1c7ed6', '#f76707'];
-    const teamLabels = ['BOX 1 · P1', 'BOX 2 · P2', 'BOX 3 · P3'];
+    // Build ALL 20 Team Pit Stalls (BOX 1 .. BOX 20) with shared geometries for smooth FPS!
+    const stallPalette = [
+      '#e03131', '#1c7ed6', '#f76707', '#1e9e5a', '#f4f5f7',
+      '#f2c12e', '#1f4e8c', '#6f7d8c', '#14161a', '#22b8cf',
+      '#e03131', '#2b47c9', '#f59f00', '#c2255c', '#6741d9',
+      '#94d82d', '#1864ab', '#fcc419', '#364fc7', '#a61e4d',
+    ];
+    const boxFloorGeo = trackGeo(new THREE.PlaneGeometry(5.6, 10.5));
+    boxFloorGeo.rotateX(-Math.PI / 2);
+    const signPoleGeo = trackGeo(new THREE.CylinderGeometry(0.14, 0.18, 6.2, 6));
+    const signBoardGeo = trackGeo(new THREE.PlaneGeometry(4.0, 1.5));
+    const workerLegsGeo = trackGeo(new THREE.BoxGeometry(0.46, 0.78, 0.34));
+    const workerTorsoGeo = trackGeo(new THREE.BoxGeometry(0.54, 0.68, 0.36));
+    const workerHeadGeo = trackGeo(new THREE.SphereGeometry(0.24, 10, 8));
+    const workerArmGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.52, 0.18));
+    const chiefPoleGeo = trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 1.6, 6));
+    const chiefDiscGeo = trackGeo(new THREE.CylinderGeometry(0.38, 0.38, 0.06, 12));
+    chiefDiscGeo.rotateX(Math.PI / 2);
+    const gunGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.18, 0.44));
+    const helmetMat = trackMat(new THREE.MeshStandardMaterial({ color: '#f8f9fa', roughness: 0.22, metalness: 0.35 }));
+    const toolMat = trackMat(new THREE.MeshStandardMaterial({ color: '#ffcb2e', metalness: 0.7, roughness: 0.3 }));
+
     track.pitStallFracs.forEach((stallFrac, slot) => {
+      const color = stallPalette[slot % stallPalette.length];
+      const label = slot < 3 ? `BOX ${slot + 1} · P${slot + 1}` : `BOX ${slot + 1}`;
       const st = track.sampleAtS(stallFrac * track.totalLength);
       const stallBasis = new THREE.Matrix4().makeBasis(st.right, st.up, st.tangent.clone().negate());
       const stallQuat = new THREE.Quaternion().setFromRotationMatrix(stallBasis);
@@ -1320,86 +1341,80 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
       stallGroup.position.copy(st.pos).addScaledVector(st.right, track.pitCenterLat);
       stallGroup.quaternion.copy(stallQuat);
 
-      // Painted ground pit box outline
       const boxFloor = new THREE.Mesh(
-        trackGeo(new THREE.PlaneGeometry(5.6, 10.5)),
+        boxFloorGeo,
         trackMat(
           new THREE.MeshBasicMaterial({
-            color: teamColors[slot],
+            color,
             transparent: true,
-            opacity: 0.28,
+            opacity: slot < 3 ? 0.36 : 0.2,
             polygonOffset: true,
             polygonOffsetFactor: -4,
           })
         )
       );
-      boxFloor.rotateX(-Math.PI / 2);
       boxFloor.position.y = 0.08;
       stallGroup.add(boxFloor);
 
-      // Tall overhead team sign / gantry pole visible from down the track!
       const signCanvas = document.createElement('canvas');
       signCanvas.width = 256;
       signCanvas.height = 96;
       const sg = signCanvas.getContext('2d')!;
-      sg.fillStyle = teamColors[slot];
+      sg.fillStyle = color;
       sg.fillRect(0, 0, 256, 96);
       sg.strokeStyle = '#ffffff';
-      sg.lineWidth = 7;
+      sg.lineWidth = slot < 3 ? 9 : 5;
       sg.strokeRect(4, 4, 248, 88);
-      sg.fillStyle = '#ffffff';
-      sg.font = 'italic 900 42px system-ui, sans-serif';
+      sg.fillStyle = color === '#f4f5f7' || color === '#f2c12e' || color === '#fcc419' ? '#11141a' : '#ffffff';
+      sg.font = 'italic 900 40px system-ui, sans-serif';
       sg.textAlign = 'center';
       sg.textBaseline = 'middle';
-      sg.fillText(teamLabels[slot], 128, 48);
+      sg.fillText(label, 128, 48);
       const signTex = new THREE.CanvasTexture(signCanvas);
       signTex.colorSpace = THREE.SRGBColorSpace;
       disposables.push(signTex);
 
-      const signPole = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.16, 0.2, 6.2, 8)), steelMat);
+      const signPole = new THREE.Mesh(signPoleGeo, steelMat);
       signPole.position.set(3.4, 3.1, 0);
       const signBoard = new THREE.Mesh(
-        trackGeo(new THREE.PlaneGeometry(4.2, 1.6)),
+        signBoardGeo,
         trackMat(new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide }))
       );
       signBoard.position.set(1.8, 5.8, 0);
       stallGroup.add(signPole, signBoard);
 
-      // 4 Animated 3D Pit Crew Workers (helmet, torso firesuit, legs, air-gun arms, lollipop!)
-      const suitMat = trackMat(new THREE.MeshStandardMaterial({ color: teamColors[slot], roughness: 0.65 }));
-      const helmetMat = trackMat(new THREE.MeshStandardMaterial({ color: '#f8f9fa', roughness: 0.22, metalness: 0.35 }));
-      const toolMat = trackMat(new THREE.MeshStandardMaterial({ color: '#ffcb2e', metalness: 0.7, roughness: 0.3 }));
+      // 4 Animated 3D Pit Crew Workers per stall
+      const suitMat = trackMat(new THREE.MeshStandardMaterial({ color, roughness: 0.65 }));
       const workers: Array<{ mesh: THREE.Group; restX: number; restZ: number; workX: number; workZ: number; isChief: boolean }> = [];
       const positions = [
-        { rx: 3.1, rz: -2.2, wx: 1.55, wz: -1.45, chief: false }, // Front-Right tire changer
-        { rx: 3.1, rz:  2.2, wx: 1.55, wz:  1.45, chief: false }, // Rear-Right tire changer
-        { rx: 3.3, rz: -0.2, wx: -1.55, wz: -1.45, chief: false }, // Front-Left tire changer / jack
-        { rx: 3.0, rz: -4.2, wx: 0.0, wz: -3.15, chief: true },   // Crew chief with lollipop sign!
+        { rx: 3.1, rz: -2.2, wx: 1.55, wz: -1.45, chief: false },
+        { rx: 3.1, rz:  2.2, wx: 1.55, wz:  1.45, chief: false },
+        { rx: 3.3, rz: -0.2, wx: -1.55, wz: -1.45, chief: false },
+        { rx: 3.0, rz: -4.2, wx: 0.0, wz: -3.15, chief: true },
       ];
       positions.forEach((p) => {
         const w = new THREE.Group();
-        const legs = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.78, 0.34)), suitMat);
+        const legs = new THREE.Mesh(workerLegsGeo, suitMat);
         legs.position.y = 0.39;
-        const torso = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.54, 0.68, 0.36)), suitMat);
+        const torso = new THREE.Mesh(workerTorsoGeo, suitMat);
         torso.position.y = 1.08;
-        const head = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.24, 12, 10)), helmetMat);
+        const head = new THREE.Mesh(workerHeadGeo, helmetMat);
         head.position.y = 1.62;
-        const armL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 0.52, 0.18)), suitMat);
+        const armL = new THREE.Mesh(workerArmGeo, suitMat);
         armL.position.set(-0.36, 1.06, -0.18);
         armL.rotation.x = 0.65;
-        const armR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 0.52, 0.18)), suitMat);
+        const armR = new THREE.Mesh(workerArmGeo, suitMat);
         armR.position.set(0.36, 1.06, -0.18);
         armR.rotation.x = 0.65;
         w.add(legs, torso, head, armL, armR);
         if (p.chief) {
-          const pole = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 1.6, 6)), steelMat);
+          const pole = new THREE.Mesh(chiefPoleGeo, steelMat);
           pole.position.set(0.36, 1.5, -0.35);
-          const disc = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.38, 0.38, 0.06, 16)), toolMat);
-          disc.rotation.x = Math.PI / 2;
+          const disc = new THREE.Mesh(chiefDiscGeo, toolMat);
           disc.position.set(0.36, 2.2, -0.35);
           w.add(pole, disc);
         } else {
-          const gun = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 0.18, 0.44)), toolMat);
+          const gun = new THREE.Mesh(gunGeo, toolMat);
           gun.position.set(0.32, 0.92, -0.45);
           w.add(gun);
         }
