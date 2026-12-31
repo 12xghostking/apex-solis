@@ -109,6 +109,9 @@
             <canvas id="minimap-canvas" width="144" height="144" aria-label="Track minimap"></canvas>
           </div>
           <div class="hud-icon-bar">
+            <button id="btn-gyro" type="button" class="icon-btn gyro-hud-btn" title="Tilt steering (Gyro)" aria-label="Toggle tilt steering">
+              <span>GYRO</span>
+            </button>
             <button id="btn-cam" type="button" class="icon-btn" title="Cycle camera (C)" aria-label="Cycle camera view">
               <svg viewBox="0 0 24 24"><path d="M4 7h3l2-2h6l2 2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Zm8 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
               <span id="cam-badge">CH</span>
@@ -188,6 +191,7 @@
           <div class="touch-left">
             <button type="button" class="touch-btn" id="touch-left" aria-label="Steer left">◀</button>
             <button type="button" class="touch-btn" id="touch-right" aria-label="Steer right">▶</button>
+            <button type="button" class="touch-btn touch-gyro-cal hidden" id="touch-gyro-cal" aria-label="Recenter tilt steering">⊕</button>
           </div>
           <div class="touch-right">
             <button type="button" class="touch-btn touch-nitro" id="touch-boost" aria-label="Nitro boost">⚡</button>
@@ -229,6 +233,15 @@
             <button type="button" data-quality="balanced" class="pill-btn">Balanced (Blur)</button>
             <button type="button" data-quality="fast" class="pill-btn active">Fast</button>
           </div>
+        </div>
+
+        <div class="dialog-field">
+          <span class="selector-label">TILT STEERING (iPad / iPhone / Android)</span>
+          <div class="pill-row pill-row-2">
+            <button type="button" id="dlg-gyro-toggle" class="pill-btn">Gyro: Off</button>
+            <button type="button" id="dlg-gyro-cal" class="pill-btn">Re-center Tilt</button>
+          </div>
+          <div id="dlg-gyro-status" class="pad-diag-raw mono muted">Off — tap Gyro to enable left/right tilt steering.</div>
         </div>
 
         <div class="pad-diag">

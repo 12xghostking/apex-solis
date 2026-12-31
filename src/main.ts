@@ -4,6 +4,7 @@ import { TRACK_DEFS, buildTrackSvgPath } from './game/tracks';
 import { CAR_SPECS, GamePhase, GraphicsQuality, HudSnapshot, PlayerHudSnapshot, TransmissionMode } from './game/types';
 import { loadTrackRecord } from './game/ghost';
 import { ConnectedPadInfo } from './game/gamepad';
+import { GyroStatus } from './game/gyro';
 
 function formatTime(ms: number): string {
   const totalSec = Math.max(0, ms / 1000);
@@ -75,6 +76,11 @@ const driftScore = document.getElementById('drift-score') as HTMLElement;
 const driftTierDots = document.querySelectorAll('#drift-tier-dots i');
 
 const btnCam = document.getElementById('btn-cam') as HTMLButtonElement;
+const btnGyro = document.getElementById('btn-gyro') as HTMLButtonElement;
+const touchGyroCal = document.getElementById('touch-gyro-cal') as HTMLButtonElement;
+const dlgGyroToggle = document.getElementById('dlg-gyro-toggle') as HTMLButtonElement;
+const dlgGyroCal = document.getElementById('dlg-gyro-cal') as HTMLButtonElement;
+const dlgGyroStatus = document.getElementById('dlg-gyro-status') as HTMLElement;
 const camBadge = document.getElementById('cam-badge') as HTMLElement;
 const btnMute = document.getElementById('btn-mute') as HTMLButtonElement;
 const iconSoundOn = document.getElementById('icon-sound-on') as HTMLElement;
@@ -366,7 +372,26 @@ function handleHudUpdate(snap: HudSnapshot): void {
   }
 }
 
-const engine = new RacingEngine(canvas, handleHudUpdate, handlePhaseChange, renderGamepadBadges);
+function updateGyroUi(status: GyroStatus): void {
+  const active = status === 'active';
+  btnGyro.classList.toggle('active', active);
+  touchGyroCal.classList.toggle('hidden', !active);
+  dlgGyroToggle.classList.toggle('active', active);
+  dlgGyroToggle.textContent = active ? 'Gyro: ON' : 'Gyro: Off';
+  if (status === 'active') {
+    dlgGyroStatus.textContent = `Active — tilt left/right to steer (${engine.getGyroTiltDeg().toFixed(0)}°).`;
+  } else if (status === 'denied') {
+    dlgGyroStatus.textContent = 'Permission denied. Enable Motion & Orientation Access in Safari/browser settings.';
+  } else if (status === 'unsupported') {
+    dlgGyroStatus.textContent = 'DeviceOrientation API unavailable on this browser.';
+  } else if (status === 'no-sensor') {
+    dlgGyroStatus.textContent = 'No gyroscope sensor detected (try on iPad, iPhone, or Android).';
+  } else {
+    dlgGyroStatus.textContent = 'Off — tap Gyro to enable left/right tilt steering.';
+  }
+}
+
+const engine = new RacingEngine(canvas, handleHudUpdate, handlePhaseChange, renderGamepadBadges, updateGyroUi);
 engine.attachMinimap(minimapCanvas);
 renderGamepadBadges(engine.getConnectedPads());
 
@@ -473,6 +498,9 @@ setInterval(() => {
   diagSteer.style.left = d.steer >= 0 ? '50%' : `${50 - pct}%`;
   const btns = d.activeButtons.length > 0 ? d.activeButtons.join(',') : '—';
   padDiagRaw.textContent = `A0: ${d.rawAxis0.toFixed(2)} · A1: ${d.rawAxis1.toFixed(2)} · A2: ${d.rawAxis2.toFixed(2)} · CLU: ${d.clutch ? 'ON' : 'OFF'} · BTN: ${btns}`;
+  if (engine.getGyroStatus() === 'active') {
+    dlgGyroStatus.textContent = `Active — tilt left/right to steer (${engine.getGyroTiltDeg().toFixed(0)}°).`;
+  }
 }, 60);
 
 refreshTrackCards();
@@ -482,6 +510,22 @@ syncTransmissionUi(engine.getTransmission());
 // Primary buttons
 btnStart.addEventListener('click', () => engine.startRace());
 btnCam.addEventListener('click', () => engine.cycleCamera(0));
+btnGyro.addEventListener('click', () => {
+  engine.unlockAudio();
+  void engine.toggleGyro().then(updateGyroUi);
+});
+touchGyroCal.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  engine.calibrateGyro();
+});
+dlgGyroToggle.addEventListener('click', () => {
+  engine.unlockAudio();
+  void engine.toggleGyro().then(updateGyroUi);
+});
+dlgGyroCal.addEventListener('click', () => {
+  engine.calibrateGyro();
+  updateGyroUi(engine.getGyroStatus());
+});
 btnMute.addEventListener('click', () => updateMuteUi(engine.toggleMute()));
 btnRespawn.addEventListener('click', () => engine.respawnPlayer(0));
 btnPause.addEventListener('click', () => engine.pause());

@@ -28,6 +28,7 @@ import { CarMeshRig, createCarMesh } from './carMesh';
 import { VfxSystem } from './vfx';
 import { SoundEngine } from './audio';
 import { ConnectedPadInfo, GamepadDebugState, GamepadManager } from './gamepad';
+import { GyroStatus, GyroSteering } from './gyro';
 import { CinematicPostShader } from './postFx';
 import {
   PhysicsEvents,
@@ -93,6 +94,7 @@ export class RacingEngine {
   private vfx: VfxSystem | null = null;
   private audio = new SoundEngine();
   private gamepads: GamepadManager;
+  private gyro: GyroSteering;
   private minimap: MinimapRenderer | null = null;
 
   private racers: RacerState[] = [];
@@ -119,6 +121,7 @@ export class RacingEngine {
   private onHudUpdate: (snap: HudSnapshot) => void;
   private onPhaseChange?: (phase: GamePhase) => void;
   private onPadsChange?: (pads: ConnectedPadInfo[]) => void;
+  private onGyroChange?: (status: GyroStatus) => void;
 
   private resizeObserver: ResizeObserver | null = null;
   private lastViewportW = 1280;
@@ -128,16 +131,21 @@ export class RacingEngine {
     canvas: HTMLCanvasElement,
     onHudUpdate: (snap: HudSnapshot) => void,
     onPhaseChange?: (phase: GamePhase) => void,
-    onPadsChange?: (pads: ConnectedPadInfo[]) => void
+    onPadsChange?: (pads: ConnectedPadInfo[]) => void,
+    onGyroChange?: (status: GyroStatus) => void
   ) {
     this.canvas = canvas;
     this.onHudUpdate = onHudUpdate;
     this.onPhaseChange = onPhaseChange;
     this.onPadsChange = onPadsChange;
+    this.onGyroChange = onGyroChange;
     this.reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
     this.gamepads = new GamepadManager((pads) => {
       this.onPadsChange?.(pads);
+    });
+    this.gyro = new GyroSteering((status) => {
+      this.onGyroChange?.(status);
     });
 
     this.renderer = new THREE.WebGLRenderer({
@@ -254,6 +262,26 @@ export class RacingEngine {
 
   public getPadDebug(slot = 0): GamepadDebugState {
     return this.gamepads.getFrameState(slot).debug;
+  }
+
+  public async toggleGyro(): Promise<GyroStatus> {
+    if (this.gyro.getStatus() === 'active') {
+      this.gyro.disable();
+      return 'off';
+    }
+    return this.gyro.enable();
+  }
+
+  public calibrateGyro(): void {
+    this.gyro.calibrate();
+  }
+
+  public getGyroStatus(): GyroStatus {
+    return this.gyro.getStatus();
+  }
+
+  public getGyroTiltDeg(): number {
+    return this.gyro.getTiltDeg();
   }
 
   public cycleCamera(slot = 0): CameraMode {
@@ -589,13 +617,17 @@ export class RacingEngine {
       const down = this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0;
       const left = this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0;
       const right = this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0;
+      const touchSteer =
+        this.touchInput.steer !== undefined && Math.abs(this.touchInput.steer) > 0.05
+          ? this.touchInput.steer
+          : 0;
+      const kbSteer = right - left;
+      const gyroSteer = this.gyro.isEnabled() ? this.gyro.getSteer() : 0;
+      const steer = touchSteer !== 0 ? touchSteer : kbSteer !== 0 ? kbSteer : gyroSteer;
       return {
         throttle: Math.max(up, this.touchInput.throttle ?? 0),
         brake: Math.max(down, this.touchInput.brake ?? 0),
-        steer:
-          this.touchInput.steer !== undefined && Math.abs(this.touchInput.steer) > 0.05
-            ? this.touchInput.steer
-            : right - left,
+        steer,
         handbrake: this.keys.has('Space') || Boolean(this.touchInput.handbrake),
         boost:
           this.keys.has('ShiftLeft') ||
@@ -1483,6 +1515,7 @@ export class RacingEngine {
     this.resizeObserver?.disconnect();
     this.clearScenario();
     this.gamepads.dispose();
+    this.gyro.dispose();
     this.audio.dispose();
     this.renderer.dispose();
   }
