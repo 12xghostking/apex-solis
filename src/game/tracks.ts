@@ -71,6 +71,8 @@ export interface TrackSample {
   inTunnel: boolean;
   onBridge: boolean;
   targetSpeed: number;    // suggested AI cornering speed m/s
+  halfWidth: number;      // dynamic road half-width (4x at start straight on Solis 500!)
+  maxLateral: number;     // dynamic barrier offset
 }
 
 export interface TrackQueryResult {
@@ -85,6 +87,8 @@ export interface TrackQueryResult {
   curvature: number;
   inTunnel: boolean;
   onBridge: boolean;
+  halfWidth: number;
+  maxLateral: number;
 }
 
 export interface BuiltTrack {
@@ -290,15 +294,15 @@ export const TRACK_DEFS: TrackDefinition[] = [
   {
     id: 'speedway',
     name: 'Solis 500',
-    location: 'High-Bank Tri-Oval · 20 Laps',
+    location: 'High-Bank Tri-Oval · 8 Laps',
     difficulty: 'NASCAR',
-    laps: 20,
+    laps: 8,
     carCount: 20,
     sensitiveCrashes: true,
     hasPitLane: true,
     maxBankRad: 0.68,  // extreme Daytona/Talladega-style ~39° steep bowl banking!
     bankScale: 3.6,
-    roadWidth: 15,     // half road size for intense tight pack racing!
+    roadWidth: 15,     // narrows down to 15m in corners; flares 4x (60m!) at start straight!
     runoffWidth: 3.2,
     accentHex: '#ffcb2e',
     tunnels: [],
@@ -406,6 +410,23 @@ export function buildTrack(id: TrackId, sampleCount = 840): BuiltTrack {
     curvatures[i] = sum / (win * 2 + 1);
   }
 
+  const baseHalfWidth = def.roadWidth * 0.5;
+  const maxLateral = baseHalfWidth + def.runoffWidth;
+
+  // Dynamic smooth road width funnel on Solis 500:
+  // 4x WIDE (60m!) across start/finish launch straight -> gracefully narrows to 1x (15m!) into corners!
+  const halfWidthAtFrac = (frac: number): number => {
+    if (def.id !== 'speedway') return baseHalfWidth;
+    let d = Math.abs(frac);
+    if (d > 0.5) d = 1 - d; // distance around loop from start/finish line (0.0)
+    // Flat full 4x plateau within ±0.085 of start/finish, cosine taper out to ±0.21
+    if (d <= 0.085) return baseHalfWidth * 4.0;
+    if (d >= 0.21) return baseHalfWidth;
+    const t = (d - 0.085) / (0.21 - 0.085); // 0..1
+    const smooth = 0.5 + 0.5 * Math.cos(t * Math.PI); // 1 -> 0 smoothly
+    return baseHalfWidth * (1.0 + 3.0 * smooth);
+  };
+
   // Build final banked frames
   const samples: TrackSample[] = [];
   for (let i = 0; i < sampleCount; i++) {
@@ -431,6 +452,7 @@ export function buildTrack(id: TrackId, sampleCount = 840): BuiltTrack {
     // Corner speed envelope for AI
     const gripFactor = Math.sqrt(1 / Math.max(0.004, absCurv * 0.62));
     const targetSpeed = THREE.MathUtils.clamp(gripFactor * 3.9, 32, 82);
+    const localHw = halfWidthAtFrac(frac);
 
     samples.push({
       index: i,
@@ -446,19 +468,21 @@ export function buildTrack(id: TrackId, sampleCount = 840): BuiltTrack {
       inTunnel,
       onBridge,
       targetSpeed,
+      halfWidth: localHw,
+      maxLateral: localHw + def.runoffWidth,
     });
   }
 
-  const halfWidth = def.roadWidth * 0.5;
-  const maxLateral = halfWidth + def.runoffWidth;
+  const halfWidth = baseHalfWidth;
 
-  // Pit lane dimensions on right/inside edge of start/finish straight (Solis 500: 20 full stalls!)
+  // Pit lane sits right alongside the wide 4x start/finish straight on Solis 500!
   const pitStartFrac = 0.902;
   const pitEndFrac = 0.142;
   const pitWallStartFrac = 0.922;
   const pitWallEndFrac = 0.122;
-  const pitCenterLat = maxLateral + 4.8;
-  const pitOuterLat = maxLateral + 9.2;
+  const startMaxLat = halfWidthAtFrac(0) + def.runoffWidth;
+  const pitCenterLat = startMaxLat + 4.8;
+  const pitOuterLat = startMaxLat + 9.2;
   const stallCount = Math.max(3, def.carCount ?? 6);
   const pitStallFracs: number[] = [];
   for (let i = 0; i < stallCount; i++) {
@@ -556,6 +580,8 @@ export function buildTrack(id: TrackId, sampleCount = 840): BuiltTrack {
       curvature,
       inTunnel: s0.inTunnel,
       onBridge: s0.onBridge,
+      halfWidth: THREE.MathUtils.lerp(s0.halfWidth, interpTarget.halfWidth, t),
+      maxLateral: THREE.MathUtils.lerp(s0.maxLateral, interpTarget.maxLateral, t),
     };
   };
 

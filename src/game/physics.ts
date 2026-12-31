@@ -126,12 +126,14 @@ export function createRacer(
   gridSlot: number,
   playerSlot = -1
 ): RacerState {
-  // Staggered 2-by-2 tight pack grid (fits cleanly inside the narrowed 15m Solis 500 Speedway!)
-  const row = Math.floor(gridSlot / 2);
-  const col = gridSlot % 2 === 0 ? -1 : 1;
-  const lat = col * (track.halfWidth * 0.44);
-  const startS = (track.totalLength - 12 - row * 8.4) % track.totalLength;
+  // Staggered grid: spacious 4-WIDE (5 rows) launch inside the 4x start funnel on Solis 500!
+  const colsPerRow = (track.def.carCount ?? 6) >= 12 ? 4 : 2;
+  const row = Math.floor(gridSlot / colsPerRow);
+  const colIdx = gridSlot % colsPerRow;
+  const startS = (track.totalLength - 12 - row * 10.2) % track.totalLength;
   const s = track.sampleAtS(startS);
+  const latSpacing = colsPerRow === 4 ? 9.5 : 4.2;
+  const lat = (colIdx - (colsPerRow - 1) * 0.5) * latSpacing;
   const pos = s.pos.clone().addScaledVector(s.right, lat);
   pos.y += 0.08;
   // Yaw faces forward along tangent (-Z local faces tangent)
@@ -330,9 +332,8 @@ export function computeAiInput(
     wantPit && (racer.inPitLane || inEntryWindow);
 
   if (commitPitEntry) {
-    const targetPitLat = racer.inPitLane ? track.pitCenterLat : track.pitCenterLat;
     const lookPt = track.sampleAtS(racer.s + 22);
-    const pitTarget = lookPt.pos.clone().addScaledVector(lookPt.right, targetPitLat);
+    const pitTarget = lookPt.pos.clone().addScaledVector(lookPt.right, lookPt.maxLateral + 4.8);
     const toPit = new THREE.Vector3().subVectors(pitTarget, racer.pos);
     const desiredYaw = Math.atan2(-toPit.x, -toPit.z);
     let yawErr = desiredYaw - racer.yaw;
@@ -376,7 +377,7 @@ export function computeAiInput(
     targetLane = track.halfWidth * 0.35;
   } else {
     // Aggressive apex dive & tight pack drafting
-    const apexBias = THREE.MathUtils.clamp(sNear.curvature * 165, -1, 1) * (track.halfWidth * 0.62);
+    const apexBias = THREE.MathUtils.clamp(sNear.curvature * 165, -1, 1) * (sNear.halfWidth * 0.62);
     targetLane = racer.aiPreferredLane * 0.38 + apexBias * 0.62;
 
     // Aggressive late overtaking / side-by-side pack battle
@@ -391,7 +392,7 @@ export function computeAiInput(
         targetLane += other.lateral > targetLane ? -3.4 : 3.4;
       }
     }
-    targetLane = THREE.MathUtils.clamp(targetLane, -track.halfWidth + 1.8, track.halfWidth - 1.8);
+    targetLane = THREE.MathUtils.clamp(targetLane, -sNear.halfWidth + 1.8, sNear.halfWidth - 1.8);
   }
 
   const targetPt = sNear.pos.clone().addScaledVector(sNear.right, targetLane);
@@ -538,8 +539,8 @@ export function stepRacerPhysics(
       racer.vel.z *= 0.96;
     }
 
-    // Keep tumbling wreck inside the track catch-fence / barrier!
-    const railLimit = track.maxLateral - 1.3;
+    // Keep tumbling wreck inside the track catch-fence / barrier (matches 4x start funnel!)
+    const railLimit = qc.maxLateral - 1.3;
     if (Math.abs(qc.lateral) > railLimit) {
       const sign = Math.sign(qc.lateral);
       racer.pos.addScaledVector(qc.right, -sign * (Math.abs(qc.lateral) - railLimit));
@@ -626,13 +627,14 @@ export function stepRacerPhysics(
   racer.lateral = q.lateral;
   racer.inTunnel = q.inTunnel;
 
-  // Surface detection & Pit Lane state (Solis 500!)
+  // Surface detection & Pit Lane state (uses dynamic halfWidth/maxLateral along 4x funnel!)
   const qFrac = q.s / track.totalLength;
   const inPitZone = track.isInPitZone(qFrac);
   const absLat = Math.abs(q.lateral);
-  racer.inPitLane = Boolean(track.def.hasPitLane && inPitZone && q.lateral > track.maxLateral - 0.5);
-  racer.onCurb = !racer.inPitLane && absLat > track.halfWidth - 0.3 && absLat <= track.halfWidth + 1.35;
-  racer.offTrack = !racer.inPitLane && absLat > track.halfWidth + 1.25;
+  const localPitCenter = q.maxLateral + 4.8;
+  racer.inPitLane = Boolean(track.def.hasPitLane && inPitZone && q.lateral > q.maxLateral - 0.5);
+  racer.onCurb = !racer.inPitLane && absLat > q.halfWidth - 0.3 && absLat <= q.halfWidth + 1.35;
+  racer.offTrack = !racer.inPitLane && absLat > q.halfWidth + 1.25;
 
   // Assigned Pit Stall detection for ALL 20 racers (players AND AI bots must pit in THEIR OWN box!)
   racer.pitHint = null;
@@ -650,7 +652,7 @@ export function stepRacerPhysics(
           if (b === ownSlot) continue;
           let dOther = Math.abs(qFrac - track.pitStallFracs[b]);
           if (dOther > 0.5) dOther = 1 - dOther;
-          if (dOther * track.totalLength < 7.5 && Math.abs(q.lateral - track.pitCenterLat) < 4.5) {
+          if (dOther * track.totalLength < 7.5 && Math.abs(q.lateral - localPitCenter) < 4.5) {
             inWrongBox = true;
             break;
           }
@@ -659,13 +661,13 @@ export function stepRacerPhysics(
 
       if (inWrongBox) {
         racer.pitHint = `WRONG STALL! GO TO BOX ${ownSlot + 1}`;
-      } else if (distOwnMeters < (racer.playerSlot >= 0 ? 8.5 : 10.5) && Math.abs(q.lateral - track.pitCenterLat) < 4.8) {
+      } else if (distOwnMeters < (racer.playerSlot >= 0 ? 8.5 : 10.5) && Math.abs(q.lateral - localPitCenter) < 4.8) {
         if (Math.abs(racer.speed) < 22) {
           // Lock car into its team stall for 5.0 seconds!
           racer.pitActive = true;
           racer.pitTimer = 5.0;
           const stallSample = track.sampleAtS(ownFrac * track.totalLength);
-          racer.pos.copy(stallSample.pos).addScaledVector(stallSample.right, track.pitCenterLat);
+          racer.pos.copy(stallSample.pos).addScaledVector(stallSample.right, stallSample.maxLateral + 4.8);
           racer.yaw = Math.atan2(-stallSample.tangent.x, -stallSample.tangent.z);
           racer.vel.set(0, 0, 0);
           racer.speed = 0;
@@ -945,17 +947,17 @@ export function stepRacerPhysics(
     }
   }
 
-  // Guardrail deflection + Pit Lane opening & short pit wall separation!
+  // Guardrail deflection + Pit Lane opening & short pit wall separation (using dynamic 4x funnel width!)
   const qAfter = track.queryClosest(racer.pos, racer.sampleIndex);
   const qAfterFrac = qAfter.s / track.totalLength;
-  const leftLimit = -(track.maxLateral - 1.25);
+  const leftLimit = -(qAfter.maxLateral - 1.25);
   const rightLimit = track.isInPitZone(qAfterFrac)
-    ? track.pitOuterLat - 1.3
-    : track.maxLateral - 1.25;
+    ? qAfter.maxLateral + 9.2 - 1.3
+    : qAfter.maxLateral - 1.25;
 
   // Enforce short separating pit wall (keeps track & pit lane separated except at entry/exit!)
   if (track.isOnPitWall(qAfterFrac)) {
-    const wallCenter = track.maxLateral + 0.28;
+    const wallCenter = qAfter.maxLateral + 0.28;
     const prevLat = q.lateral;
     if (prevLat < wallCenter && qAfter.lateral > wallCenter - 1.15) {
       racer.pos.addScaledVector(qAfter.right, -(qAfter.lateral - (wallCenter - 1.15)));

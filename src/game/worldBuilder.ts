@@ -34,11 +34,14 @@ function buildTrackRibbon(
   for (let i = 0; i <= n; i++) {
     const s = samples[i % n];
     const v = (i === n ? track.totalLength : s.s) / vScale;
+    const delta = s.halfWidth - track.halfWidth;
     for (let c = 0; c < cols; c++) {
       const p = profile[c];
-      const wx = s.pos.x + s.right.x * p.lat + s.up.x * p.y;
-      const wy = s.pos.y + s.right.y * p.lat + s.up.y * p.y;
-      const wz = s.pos.z + s.right.z * p.lat + s.up.z * p.y;
+      // Automatically expand/taper any road/curb/barrier/runoff/AO ribbon along the 4x start funnel!
+      const lat = p.lat < -0.001 ? p.lat - delta : p.lat > 0.001 ? p.lat + delta : 0;
+      const wx = s.pos.x + s.right.x * lat + s.up.x * p.y;
+      const wy = s.pos.y + s.right.y * lat + s.up.y * p.y;
+      const wz = s.pos.z + s.right.z * lat + s.up.z * p.y;
       positions.push(wx, wy, wz);
       uvs.push(p.u, v);
     }
@@ -761,12 +764,14 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
     group.add(tLights, tCones);
   }
 
-  // --- 9. Start/Finish Line & Grandstand Gantry ---
+  // --- 9. Start/Finish Line & Grandstand Gantry (scaled dynamically to 4x start width!) ---
   const s0 = track.samples[0];
+  const s0Hw = s0.halfWidth;
+  const s0MaxLat = s0.maxLateral;
   const s0Basis = new THREE.Matrix4().makeBasis(s0.right, s0.up, s0.tangent.clone().negate());
   const s0Quat = new THREE.Quaternion().setFromRotationMatrix(s0Basis);
 
-  const lineGeo = trackGeo(new THREE.PlaneGeometry(hw * 2, 4.2));
+  const lineGeo = trackGeo(new THREE.PlaneGeometry(s0Hw * 2, 4.6));
   const lineMat = trackMat(
     new THREE.MeshBasicMaterial({
       map: textures.startLineMap,
@@ -780,7 +785,7 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
   lineMesh.rotateX(-Math.PI / 2);
   group.add(lineMesh);
 
-  // Start Gantry arch
+  // Start Gantry arch spanning the full wide start straight
   const gantry = new THREE.Group();
   gantry.position.copy(s0.pos);
   gantry.quaternion.copy(s0Quat);
@@ -788,17 +793,17 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
   const steelMat = trackMat(new THREE.MeshStandardMaterial({ color: '#1b202a', roughness: 0.42, metalness: 0.72 }));
   const colGeo = trackGeo(new THREE.BoxGeometry(1.15, 11.5, 1.15));
   const colL = new THREE.Mesh(colGeo, steelMat);
-  colL.position.set(-maxLat - 0.8, 5.75, 0);
+  colL.position.set(-s0MaxLat - 0.8, 5.75, 0);
   colL.castShadow = true;
   const colR = new THREE.Mesh(colGeo, steelMat);
-  colR.position.set(maxLat + 0.8, 5.75, 0);
+  colR.position.set(s0MaxLat + 0.8, 5.75, 0);
   colR.castShadow = true;
-  const beamGeo = trackGeo(new THREE.BoxGeometry((maxLat + 1.4) * 2, 3.0, 1.35));
+  const beamGeo = trackGeo(new THREE.BoxGeometry((s0MaxLat + 1.4) * 2, 3.0, 1.35));
   const beam = new THREE.Mesh(beamGeo, steelMat);
   beam.position.set(0, 10.6, 0);
   beam.castShadow = true;
 
-  const bannerGeo = trackGeo(new THREE.PlaneGeometry((maxLat + 0.6) * 2, 2.8));
+  const bannerGeo = trackGeo(new THREE.PlaneGeometry((s0MaxLat + 0.6) * 2, 2.8));
   const bannerMat = trackMat(new THREE.MeshBasicMaterial({ map: textures.bannerMap, side: THREE.DoubleSide }));
   const bannerFront = new THREE.Mesh(bannerGeo, bannerMat);
   bannerFront.position.set(0, 10.6, 0.72);
@@ -838,7 +843,7 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
   // On Solis 500 Speedway, keep the right/inside side open for Pit Lane!
   const standSides = track.def.hasPitLane ? [-1] : [-1, 1];
   for (const side of standSides) {
-    const sx = side * (maxLat + 8.5);
+    const sx = side * (s0MaxLat + 8.5);
     // Solid foundation pier extending well below terrain/water so grandstands NEVER float
     const foundation = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(10.4, 34, 58.6)), standBaseMat);
     foundation.position.set(sx, -11.5, 8);
@@ -1174,7 +1179,7 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
     const headMats: THREE.Matrix4[] = [];
     for (let i = 0; i < track.samples.length; i += 36) {
       const s = track.samples[i];
-      const base = s.pos.clone().addScaledVector(s.right, -(maxLat + 6.5));
+      const base = s.pos.clone().addScaledVector(s.right, -(s.maxLateral + 6.5));
       dummy.position.set(base.x, base.y + 17.5, base.z);
       dummy.rotation.set(0, Math.atan2(-s.right.x, -s.right.z), 0);
       dummy.scale.set(1, 1, 1);
@@ -1215,13 +1220,14 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
     );
     group.add(new THREE.Mesh(fenceGeo, fenceMat));
 
-    // --- Side Pit Lane Apron + Short Pit Wall + 3 Team Pit Stalls + Animated 3D Pit Crew Workers! ---
+    // --- Side Pit Lane Apron + Short Pit Wall + 20 Team Pit Stalls (shifted out cleanly along 4x funnel!) ---
+    const pitExtra = track.pitOuterLat - s0MaxLat;
     const pitApronGeo = trackGeo(
       buildTrackRibbon(
         track,
         [
           { lat: maxLat - 0.2, y: 0.02, u: 0 },
-          { lat: track.pitOuterLat + 1.2, y: 0.02, u: 1 },
+          { lat: maxLat + pitExtra + 1.2, y: 0.02, u: 1 },
         ],
         14,
         (i) => track.isInPitZone(track.samples[i].frac)
@@ -1269,10 +1275,10 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
       buildTrackRibbon(
         track,
         [
-          { lat: track.pitOuterLat, y: 0.0, u: 0 },
-          { lat: track.pitOuterLat, y: 1.05, u: 0.5 },
-          { lat: track.pitOuterLat + 0.55, y: 1.05, u: 0.75 },
-          { lat: track.pitOuterLat + 0.55, y: 0.0, u: 1 },
+          { lat: maxLat + pitExtra, y: 0.0, u: 0 },
+          { lat: maxLat + pitExtra, y: 1.05, u: 0.5 },
+          { lat: maxLat + pitExtra + 0.55, y: 1.05, u: 0.75 },
+          { lat: maxLat + pitExtra + 0.55, y: 0.0, u: 1 },
         ],
         10,
         (i) => track.isInPitZone(track.samples[i].frac)
@@ -1303,7 +1309,7 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
       trackGeo(new THREE.PlaneGeometry(6.8, 2.5)),
       trackMat(new THREE.MeshBasicMaterial({ map: entryTex, side: THREE.DoubleSide }))
     );
-    entryBoard.position.copy(pitEntrySample.pos).addScaledVector(pitEntrySample.right, maxLat + 0.4).add(new THREE.Vector3(0, 4.6, 0));
+    entryBoard.position.copy(pitEntrySample.pos).addScaledVector(pitEntrySample.right, pitEntrySample.maxLateral + 0.4).add(new THREE.Vector3(0, 4.6, 0));
     entryBoard.quaternion.setFromRotationMatrix(
       new THREE.Matrix4().makeBasis(pitEntrySample.right, pitEntrySample.up, pitEntrySample.tangent.clone().negate())
     );
@@ -1338,7 +1344,7 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
       const stallBasis = new THREE.Matrix4().makeBasis(st.right, st.up, st.tangent.clone().negate());
       const stallQuat = new THREE.Quaternion().setFromRotationMatrix(stallBasis);
       const stallGroup = new THREE.Group();
-      stallGroup.position.copy(st.pos).addScaledVector(st.right, track.pitCenterLat);
+      stallGroup.position.copy(st.pos).addScaledVector(st.right, st.maxLateral + 4.8);
       stallGroup.quaternion.copy(stallQuat);
 
       const boxFloor = new THREE.Mesh(
