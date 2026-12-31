@@ -5,6 +5,7 @@ import { ProceduralTextures } from './textures';
 export interface BuiltWorld {
   group: THREE.Group;
   update: (time: number) => void;
+  setPitCrewActive: (slot: number, active: boolean, progress: number) => void;
   dispose: () => void;
 }
 
@@ -318,6 +319,12 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
     disposables.push(m);
     return m;
   };
+
+  const pitCrewStates: Array<{
+    workers: Array<{ mesh: THREE.Group; restX: number; restZ: number; workX: number; workZ: number; isChief: boolean }>;
+    active: boolean;
+    progress: number;
+  }> = [];
 
   // --- 1. Sky Dome ---
   const sky = createSkyDome(track);
@@ -642,12 +649,13 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
         { lat: maxLat + 0.55, y: 1.05, u: 0.5 },
         { lat: maxLat + 0.55, y: 0.0, u: 1 },
       ],
-      10
+      10,
+      track.def.hasPitLane ? (i) => !track.isInPitZone(track.samples[i].frac) : undefined
     )
   );
   group.add(new THREE.Mesh(barrierL, barrierMat), new THREE.Mesh(barrierR, barrierMat));
 
-  // Accent top rail stripe
+  // Accent top rail stripe (skip opening for pit lane on right!)
   const railAccentMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: pal.isNight ? '#ff9f1c' : pal.curbA,
@@ -674,7 +682,8 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
         { lat: maxLat + 0.02, y: 1.06, u: 0 },
         { lat: maxLat + 0.02, y: 0.76, u: 1 },
       ],
-      10
+      10,
+      track.def.hasPitLane ? (i) => !track.isInPitZone(track.samples[i].frac) : undefined
     )
   );
   group.add(new THREE.Mesh(accentL, railAccentMat), new THREE.Mesh(accentR, railAccentMat));
@@ -826,7 +835,9 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
   const crowdColors: THREE.Color[] = [];
   const paletteCrowd = ['#f44336', '#ffc107', '#2196f3', '#ffffff', '#4caf50', '#ff7043'];
 
-  for (const side of [-1, 1]) {
+  // On Solis 500 Speedway, keep the right/inside side open for Pit Lane!
+  const standSides = track.def.hasPitLane ? [-1] : [-1, 1];
+  for (const side of standSides) {
     const sx = side * (maxLat + 8.5);
     // Solid foundation pier extending well below terrain/water so grandstands NEVER float
     const foundation = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(10.4, 34, 58.6)), standBaseMat);
@@ -1004,6 +1015,7 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
     if (i < 24 || i > track.samples.length - 20) continue;
 
     for (const side of [-1, 1]) {
+      if (side === 1 && track.isInPitZone(s.frac)) continue;
       const rnd = seeded(i * 13.7 + side * 41);
       if (rnd < 0.34) continue;
       const offset = maxLat + 4.5 + seeded(i * 5.3 + side * 17) * 26;
@@ -1202,6 +1214,203 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
       })
     );
     group.add(new THREE.Mesh(fenceGeo, fenceMat));
+
+    // --- Side Pit Lane Apron + Short Pit Wall + 3 Team Pit Stalls + Animated 3D Pit Crew Workers! ---
+    const pitApronGeo = trackGeo(
+      buildTrackRibbon(
+        track,
+        [
+          { lat: maxLat - 0.2, y: 0.02, u: 0 },
+          { lat: track.pitOuterLat + 1.2, y: 0.02, u: 1 },
+        ],
+        14,
+        (i) => track.isInPitZone(track.samples[i].frac)
+      )
+    );
+    const pitApronMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: textures.runoffMap,
+        color: '#6b727d',
+        roughness: 0.88,
+        metalness: 0.04,
+      })
+    );
+    group.add(new THREE.Mesh(pitApronGeo, pitApronMat));
+
+    // Short separating concrete pit wall with wide entry & exit openings!
+    const pitWallGeo = trackGeo(
+      buildTrackRibbon(
+        track,
+        [
+          { lat: maxLat, y: 0.0, u: 0 },
+          { lat: maxLat, y: 0.92, u: 0.4 },
+          { lat: maxLat + 0.55, y: 0.92, u: 0.6 },
+          { lat: maxLat + 0.55, y: 0.0, u: 1 },
+        ],
+        10,
+        (i) => track.isOnPitWall(track.samples[i].frac)
+      )
+    );
+    const pitWallTopGeo = trackGeo(
+      buildTrackRibbon(
+        track,
+        [
+          { lat: maxLat - 0.02, y: 0.72, u: 0 },
+          { lat: maxLat - 0.02, y: 0.94, u: 1 },
+        ],
+        10,
+        (i) => track.isOnPitWall(track.samples[i].frac)
+      )
+    );
+    group.add(new THREE.Mesh(pitWallGeo, barrierMat), new THREE.Mesh(pitWallTopGeo, railAccentMat));
+
+    // Outer infield fence along pit lane
+    const pitOuterWallGeo = trackGeo(
+      buildTrackRibbon(
+        track,
+        [
+          { lat: track.pitOuterLat, y: 0.0, u: 0 },
+          { lat: track.pitOuterLat, y: 1.05, u: 0.5 },
+          { lat: track.pitOuterLat + 0.55, y: 1.05, u: 0.75 },
+          { lat: track.pitOuterLat + 0.55, y: 0.0, u: 1 },
+        ],
+        10,
+        (i) => track.isInPitZone(track.samples[i].frac)
+      )
+    );
+    group.add(new THREE.Mesh(pitOuterWallGeo, barrierMat));
+
+    // Painted Pit Entry arrow marker
+    const pitEntrySample = track.samples[Math.floor(0.908 * track.samples.length)];
+    const entrySignCanvas = document.createElement('canvas');
+    entrySignCanvas.width = 256;
+    entrySignCanvas.height = 96;
+    const ectx = entrySignCanvas.getContext('2d')!;
+    ectx.fillStyle = '#141821';
+    ectx.fillRect(0, 0, 256, 96);
+    ectx.strokeStyle = '#ffcb2e';
+    ectx.lineWidth = 8;
+    ectx.strokeRect(4, 4, 248, 88);
+    ectx.fillStyle = '#ffcb2e';
+    ectx.font = 'italic 900 40px system-ui, sans-serif';
+    ectx.textAlign = 'center';
+    ectx.textBaseline = 'middle';
+    ectx.fillText('PIT LANE ▶', 128, 48);
+    const entryTex = new THREE.CanvasTexture(entrySignCanvas);
+    entryTex.colorSpace = THREE.SRGBColorSpace;
+    disposables.push(entryTex);
+    const entryBoard = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(6.8, 2.5)),
+      trackMat(new THREE.MeshBasicMaterial({ map: entryTex, side: THREE.DoubleSide }))
+    );
+    entryBoard.position.copy(pitEntrySample.pos).addScaledVector(pitEntrySample.right, maxLat + 0.4).add(new THREE.Vector3(0, 4.6, 0));
+    entryBoard.quaternion.setFromRotationMatrix(
+      new THREE.Matrix4().makeBasis(pitEntrySample.right, pitEntrySample.up, pitEntrySample.tangent.clone().negate())
+    );
+    group.add(entryBoard);
+
+    // Build the 3 Player Team Pit Stalls + 4 animated Pit Crew Workers each!
+    const teamColors = ['#e03131', '#1c7ed6', '#f76707'];
+    const teamLabels = ['BOX 1 · P1', 'BOX 2 · P2', 'BOX 3 · P3'];
+    track.pitStallFracs.forEach((stallFrac, slot) => {
+      const st = track.sampleAtS(stallFrac * track.totalLength);
+      const stallBasis = new THREE.Matrix4().makeBasis(st.right, st.up, st.tangent.clone().negate());
+      const stallQuat = new THREE.Quaternion().setFromRotationMatrix(stallBasis);
+      const stallGroup = new THREE.Group();
+      stallGroup.position.copy(st.pos).addScaledVector(st.right, track.pitCenterLat);
+      stallGroup.quaternion.copy(stallQuat);
+
+      // Painted ground pit box outline
+      const boxFloor = new THREE.Mesh(
+        trackGeo(new THREE.PlaneGeometry(5.6, 10.5)),
+        trackMat(
+          new THREE.MeshBasicMaterial({
+            color: teamColors[slot],
+            transparent: true,
+            opacity: 0.28,
+            polygonOffset: true,
+            polygonOffsetFactor: -4,
+          })
+        )
+      );
+      boxFloor.rotateX(-Math.PI / 2);
+      boxFloor.position.y = 0.08;
+      stallGroup.add(boxFloor);
+
+      // Tall overhead team sign / gantry pole visible from down the track!
+      const signCanvas = document.createElement('canvas');
+      signCanvas.width = 256;
+      signCanvas.height = 96;
+      const sg = signCanvas.getContext('2d')!;
+      sg.fillStyle = teamColors[slot];
+      sg.fillRect(0, 0, 256, 96);
+      sg.strokeStyle = '#ffffff';
+      sg.lineWidth = 7;
+      sg.strokeRect(4, 4, 248, 88);
+      sg.fillStyle = '#ffffff';
+      sg.font = 'italic 900 42px system-ui, sans-serif';
+      sg.textAlign = 'center';
+      sg.textBaseline = 'middle';
+      sg.fillText(teamLabels[slot], 128, 48);
+      const signTex = new THREE.CanvasTexture(signCanvas);
+      signTex.colorSpace = THREE.SRGBColorSpace;
+      disposables.push(signTex);
+
+      const signPole = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.16, 0.2, 6.2, 8)), steelMat);
+      signPole.position.set(3.4, 3.1, 0);
+      const signBoard = new THREE.Mesh(
+        trackGeo(new THREE.PlaneGeometry(4.2, 1.6)),
+        trackMat(new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide }))
+      );
+      signBoard.position.set(1.8, 5.8, 0);
+      stallGroup.add(signPole, signBoard);
+
+      // 4 Animated 3D Pit Crew Workers (helmet, torso firesuit, legs, air-gun arms, lollipop!)
+      const suitMat = trackMat(new THREE.MeshStandardMaterial({ color: teamColors[slot], roughness: 0.65 }));
+      const helmetMat = trackMat(new THREE.MeshStandardMaterial({ color: '#f8f9fa', roughness: 0.22, metalness: 0.35 }));
+      const toolMat = trackMat(new THREE.MeshStandardMaterial({ color: '#ffcb2e', metalness: 0.7, roughness: 0.3 }));
+      const workers: Array<{ mesh: THREE.Group; restX: number; restZ: number; workX: number; workZ: number; isChief: boolean }> = [];
+      const positions = [
+        { rx: 3.1, rz: -2.2, wx: 1.55, wz: -1.45, chief: false }, // Front-Right tire changer
+        { rx: 3.1, rz:  2.2, wx: 1.55, wz:  1.45, chief: false }, // Rear-Right tire changer
+        { rx: 3.3, rz: -0.2, wx: -1.55, wz: -1.45, chief: false }, // Front-Left tire changer / jack
+        { rx: 3.0, rz: -4.2, wx: 0.0, wz: -3.15, chief: true },   // Crew chief with lollipop sign!
+      ];
+      positions.forEach((p) => {
+        const w = new THREE.Group();
+        const legs = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.78, 0.34)), suitMat);
+        legs.position.y = 0.39;
+        const torso = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.54, 0.68, 0.36)), suitMat);
+        torso.position.y = 1.08;
+        const head = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.24, 12, 10)), helmetMat);
+        head.position.y = 1.62;
+        const armL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 0.52, 0.18)), suitMat);
+        armL.position.set(-0.36, 1.06, -0.18);
+        armL.rotation.x = 0.65;
+        const armR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 0.52, 0.18)), suitMat);
+        armR.position.set(0.36, 1.06, -0.18);
+        armR.rotation.x = 0.65;
+        w.add(legs, torso, head, armL, armR);
+        if (p.chief) {
+          const pole = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 1.6, 6)), steelMat);
+          pole.position.set(0.36, 1.5, -0.35);
+          const disc = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.38, 0.38, 0.06, 16)), toolMat);
+          disc.rotation.x = Math.PI / 2;
+          disc.position.set(0.36, 2.2, -0.35);
+          w.add(pole, disc);
+        } else {
+          const gun = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 0.18, 0.44)), toolMat);
+          gun.position.set(0.32, 0.92, -0.45);
+          w.add(gun);
+        }
+        w.position.set(p.rx, 0, p.rz);
+        stallGroup.add(w);
+        workers.push({ mesh: w, restX: p.rx, restZ: p.rz, workX: p.wx, workZ: p.wz, isChief: p.chief });
+      });
+
+      group.add(stallGroup);
+      pitCrewStates[slot] = { workers, active: false, progress: 0 };
+    });
 
     // Infield pit-wall garages & sponsor tents centered at (240, 5, 0)
     const garGeo = trackGeo(new THREE.BoxGeometry(1, 1, 1));
@@ -1412,6 +1621,34 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
       for (const b of boats) {
         b.mesh.position.y = b.baseY + Math.sin(time * 1.1 + b.phase) * 0.28;
         b.mesh.rotation.z = Math.sin(time * 0.85 + b.phase) * 0.04;
+      }
+      // Animate 3D pit crew workers sprinting around the car & working with air wrenches!
+      for (const crew of pitCrewStates) {
+        if (!crew) continue;
+        for (let idx = 0; idx < crew.workers.length; idx++) {
+          const w = crew.workers[idx];
+          const tx = crew.active ? w.workX : w.restX;
+          const tz = crew.active ? w.workZ : w.restZ;
+          w.mesh.position.x += (tx - w.mesh.position.x) * 0.14;
+          w.mesh.position.z += (tz - w.mesh.position.z) * 0.14;
+          if (crew.active) {
+            // Energetic tire-change crouch/bob & turn inward toward car!
+            const phase = time * 16 + idx * 1.7;
+            w.mesh.position.y = Math.abs(Math.sin(phase)) * (w.isChief ? 0.08 : 0.16);
+            w.mesh.rotation.y = Math.atan2(-w.workX, -w.workZ);
+            w.mesh.rotation.x = w.isChief ? 0 : 0.34 + Math.sin(phase * 1.4) * 0.08;
+          } else {
+            w.mesh.position.y = 0;
+            w.mesh.rotation.y = -Math.PI * 0.5;
+            w.mesh.rotation.x = 0;
+          }
+        }
+      }
+    },
+    setPitCrewActive: (slot: number, active: boolean, progress: number) => {
+      if (pitCrewStates[slot]) {
+        pitCrewStates[slot].active = active;
+        pitCrewStates[slot].progress = progress;
       }
     },
     dispose: () => {

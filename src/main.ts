@@ -56,6 +56,9 @@ const hudClutchVal = document.getElementById('hud-clutch-val') as HTMLElement;
 const hudClutchFill = document.getElementById('hud-clutch-fill') as HTMLElement;
 const manualHint = document.getElementById('manual-hint') as HTMLElement;
 const crashPill = document.getElementById('crash-pill') as HTMLElement;
+const pitPill = document.getElementById('pit-pill') as HTMLElement;
+const hudHpVal = document.getElementById('hud-hp-val') as HTMLElement;
+const hudHpFill = document.getElementById('hud-hp-fill') as HTMLElement;
 const gearWarningPill = document.getElementById('gear-warning-pill') as HTMLElement;
 const hudNitroVal = document.getElementById('hud-nitro-val') as HTMLElement;
 const hudNitroFill = document.getElementById('hud-nitro-fill') as HTMLElement;
@@ -213,10 +216,14 @@ function updateSplitHud(players: PlayerHudSnapshot[], totalLaps: number, countdo
     nFill.style.transform = `scaleX(${Math.max(0, Math.min(1, p.nitro / 100))})`;
 
     const alertEl = pane.querySelector('.sp-center-alert') as HTMLElement;
-    const alertText = p.crashed
+    const alertText = p.pitActive
+      ? `PIT STOP ${p.pitTimer.toFixed(1)}s`
+      : p.crashed
       ? `CRASH! RESET ${p.crashTimer.toFixed(1)}s`
       : p.wrongWay
       ? 'WRONG WAY'
+      : p.pitHint
+      ? p.pitHint
       : p.bannerText
       ? p.bannerText
       : p.offTrack
@@ -304,6 +311,10 @@ function handleHudUpdate(snap: HudSnapshot): void {
     hudNitroVal.textContent = `${snap.nitro}%`;
     hudNitroFill.style.transform = `scaleX(${Math.max(0, Math.min(1, snap.nitro / 100))})`;
     hudNitroFill.classList.toggle('boosting', snap.isBoosting);
+    hudHpVal.textContent = `${snap.health}%`;
+    hudHpFill.style.transform = `scaleX(${Math.max(0, Math.min(1, snap.health / 100))})`;
+    hudHpFill.classList.toggle('warn', snap.health < 65 && snap.health >= 35);
+    hudHpFill.classList.toggle('crit', snap.health < 35);
     speedLines.classList.toggle('active', snap.isBoosting && snap.phase === 'racing');
 
     const dashOff = RPM_ARC_LEN * (1 - Math.max(0.03, Math.min(1, snap.rpmNorm)));
@@ -336,6 +347,13 @@ function handleHudUpdate(snap: HudSnapshot): void {
       lastBannerText = '';
     }
 
+    pitPill.classList.toggle('hidden', !snap.pitHint || snap.crashed || snap.phase !== 'racing');
+    if (snap.pitHint) {
+      pitPill.textContent = snap.pitHint;
+      pitPill.className = snap.pitHint.includes('WRONG') || snap.pitHint.includes('DAMAGE')
+        ? 'alert-pill danger'
+        : 'alert-pill cyan';
+    }
     crashPill.classList.toggle('hidden', !snap.crashed || snap.phase !== 'racing');
     if (snap.crashed) {
       crashPill.textContent = `CRASH! • RESET IN ${snap.crashTimer.toFixed(1)}s`;

@@ -76,6 +76,15 @@ export interface RacerState {
   crashPitch: number;
   crashRoll: number;
 
+  // Car durability, tire wear & NASCAR 5s pit-stop state
+  health: number;          // 0..100
+  tireWear: number;        // 0..100
+  inPitLane: boolean;
+  pitActive: boolean;
+  pitTimer: number;        // counts down 5.0s -> repaired!
+  pitCooldown: number;     // brief grace period right after exiting pit box
+  pitHint: string | null;
+
   // Skid history
   prevRearLeft: THREE.Vector3;
   prevRearRight: THREE.Vector3;
@@ -93,6 +102,8 @@ export interface PhysicsEvents {
   onCarHit?: (a: RacerState, b: RacerState, pos: THREE.Vector3, intensity: number) => void;
   onCrash?: (racer: RacerState, pos: THREE.Vector3, reason: 'wall' | 'car' | 'corner') => void;
   onCrashReset?: (racer: RacerState) => void;
+  onPitStart?: (racer: RacerState) => void;
+  onPitComplete?: (racer: RacerState) => void;
   onMiniTurbo?: (racer: RacerState, tier: number) => void;
   onGearShift?: (racer: RacerState, newGear: number, upshift: boolean, cleanWithClutch: boolean) => void;
   onLapComplete?: (racer: RacerState, completedLap: number, lapTime: number, isBest: boolean) => void;
@@ -115,13 +126,11 @@ export function createRacer(
   gridSlot: number,
   playerSlot = -1
 ): RacerState {
-  // Staggered grid: 4-wide Daytona pack on 20-car speedway, 2-wide F1 grid on road courses!
-  const colsPerRow = (track.def.carCount ?? 6) >= 12 ? 4 : 2;
-  const row = Math.floor(gridSlot / colsPerRow);
-  const colIdx = gridSlot % colsPerRow;
-  const latSpacing = colsPerRow === 4 ? 5.6 : 4.2;
-  const lat = (colIdx - (colsPerRow - 1) * 0.5) * latSpacing;
-  const startS = (track.totalLength - 12 - row * 10.2) % track.totalLength;
+  // Staggered 2-by-2 tight pack grid (fits cleanly inside the narrowed 15m Solis 500 Speedway!)
+  const row = Math.floor(gridSlot / 2);
+  const col = gridSlot % 2 === 0 ? -1 : 1;
+  const lat = col * (track.halfWidth * 0.44);
+  const startS = (track.totalLength - 12 - row * 8.4) % track.totalLength;
   const s = track.sampleAtS(startS);
   const pos = s.pos.clone().addScaledVector(s.right, lat);
   pos.y += 0.08;
@@ -191,6 +200,13 @@ export function createRacer(
     crashFlipVel: 0,
     crashPitch: 0,
     crashRoll: 0,
+    health: 100,
+    tireWear: 100,
+    inPitLane: false,
+    pitActive: false,
+    pitTimer: 0,
+    pitCooldown: 0,
+    pitHint: null,
     trackUp: s.up.clone(),
     quat: new THREE.Quaternion(),
     prevRearLeft: new THREE.Vector3(),
@@ -257,6 +273,10 @@ export function triggerRacerCrash(
   racer.vel.y = Math.max(racer.vel.y, launchUp);
   racer.grounded = false;
   racer.airborneTime = 0;
+  // Crashes wear down chassis/engine health & tires — requiring a pit stop on Solis 500!
+  const dmg = 18 + Math.random() * 10;
+  racer.health = Math.max(8, racer.health - dmg);
+  racer.tireWear = Math.max(20, racer.tireWear - (12 + Math.random() * 6));
   events.onCrash?.(racer, racer.pos.clone().add(new THREE.Vector3(0, 0.85, 0)), reason);
 }
 
@@ -399,6 +419,38 @@ export function stepRacerPhysics(
   if (racer.invulnTimer > 0) {
     racer.invulnTimer = Math.max(0, racer.invulnTimer - dt);
   }
+  if (racer.pitCooldown > 0) {
+    racer.pitCooldown = Math.max(0, racer.pitCooldown - dt);
+  }
+
+  // --- 5-Second Live NASCAR Pit Stop (only inside YOUR OWN assigned team stall!) ---
+  if (racer.pitActive) {
+    racer.pitTimer -= dt;
+    racer.vel.set(0, 0, 0);
+    racer.speed = 0;
+    racer.lateralSpeed = 0;
+    racer.brakeAmount = 0.5;
+    racer.rpmNorm = THREE.MathUtils.lerp(racer.rpmNorm, 0.18, Math.min(1, dt * 8));
+    racer.health = Math.min(100, racer.health + dt * 20);
+    racer.tireWear = Math.min(100, racer.tireWear + dt * 20);
+    racer.nitro = Math.min(100, racer.nitro + dt * 20);
+    racer.pitHint = `PIT STOP • ${Math.max(0, racer.pitTimer).toFixed(1)}s`;
+    if (racer.pitTimer <= 0) {
+      racer.pitActive = false;
+      racer.pitTimer = 0;
+      racer.pitCooldown = 4.0;
+      racer.health = 100;
+      racer.tireWear = 100;
+      racer.nitro = 100;
+      racer.pitHint = null;
+      // Launch crisply out of pit box!
+      const st = track.samples[racer.sampleIndex];
+      racer.vel.copy(st.tangent).multiplyScalar(18);
+      racer.speed = 18;
+      events.onPitComplete?.(racer);
+    }
+    return;
+  }
 
   // --- Daytona-classic tumbling crash physics (auto-resets after 2.0s!) ---
   if (racer.crashed) {
@@ -519,10 +571,68 @@ export function stepRacerPhysics(
   racer.lateral = q.lateral;
   racer.inTunnel = q.inTunnel;
 
-  // Surface detection
+  // Surface detection & Pit Lane state (Solis 500!)
+  const qFrac = q.s / track.totalLength;
+  const inPitZone = track.isInPitZone(qFrac);
   const absLat = Math.abs(q.lateral);
-  racer.onCurb = absLat > track.halfWidth - 0.3 && absLat <= track.halfWidth + 1.35;
-  racer.offTrack = absLat > track.halfWidth + 1.25;
+  racer.inPitLane = Boolean(track.def.hasPitLane && inPitZone && q.lateral > track.maxLateral - 0.5);
+  racer.onCurb = !racer.inPitLane && absLat > track.halfWidth - 0.3 && absLat <= track.halfWidth + 1.35;
+  racer.offTrack = !racer.inPitLane && absLat > track.halfWidth + 1.25;
+
+  // Assigned Pit Stall detection for human players (ONLY your own team box triggers service!)
+  racer.pitHint = null;
+  if (track.def.hasPitLane && racer.playerSlot >= 0 && canDrive && racer.pitCooldown <= 0) {
+    if (racer.inPitLane) {
+      const ownSlot = Math.min(2, racer.playerSlot);
+      const ownFrac = track.pitStallFracs[ownSlot];
+      let dOwn = Math.abs(qFrac - ownFrac);
+      if (dOwn > 0.5) dOwn = 1 - dOwn;
+      const distOwnMeters = dOwn * track.totalLength;
+
+      let inWrongBox = false;
+      for (let b = 0; b < track.pitStallFracs.length; b++) {
+        if (b === ownSlot) continue;
+        let dOther = Math.abs(qFrac - track.pitStallFracs[b]);
+        if (dOther > 0.5) dOther = 1 - dOther;
+        if (dOther * track.totalLength < 7.5 && Math.abs(q.lateral - track.pitCenterLat) < 4.5) {
+          inWrongBox = true;
+          break;
+        }
+      }
+
+      if (inWrongBox) {
+        racer.pitHint = `WRONG STALL! GO TO BOX ${ownSlot + 1}`;
+      } else if (distOwnMeters < 8.5 && Math.abs(q.lateral - track.pitCenterLat) < 4.6) {
+        if (Math.abs(racer.speed) < 22) {
+          // Lock car into its team stall for 5.0 seconds!
+          racer.pitActive = true;
+          racer.pitTimer = 5.0;
+          const stallSample = track.sampleAtS(ownFrac * track.totalLength);
+          racer.pos.copy(stallSample.pos).addScaledVector(stallSample.right, track.pitCenterLat);
+          racer.yaw = Math.atan2(-stallSample.tangent.x, -stallSample.tangent.z);
+          racer.vel.set(0, 0, 0);
+          racer.speed = 0;
+          racer.lateralSpeed = 0;
+          syncRacerOrientation(racer, 1);
+          events.onPitStart?.(racer);
+          return;
+        } else {
+          racer.pitHint = `BOX ${ownSlot + 1} • BRAKE TO PIT!`;
+        }
+      } else {
+        racer.pitHint = `PIT LANE • BOX ${ownSlot + 1}`;
+      }
+    } else if (racer.health < 45 || racer.tireWear < 40) {
+      racer.pitHint = `DAMAGE! PIT RIGHT (BOX ${racer.playerSlot + 1})`;
+    }
+  }
+
+  // Gradual tire wear during high-speed cornering & drifting
+  if (canDrive && racer.grounded && Math.abs(racer.speed) > 25) {
+    const cornerLoad = Math.abs(q.curvature) * 14 + (racer.driftActive ? 1.8 : 0);
+    const wearRate = (track.def.hasPitLane ? 0.42 : 0.14) * (0.35 + cornerLoad);
+    racer.tireWear = Math.max(25, racer.tireWear - wearRate * dt);
+  }
 
   // Check wrong way
   const forwardX = -Math.sin(racer.yaw);
@@ -618,11 +728,13 @@ export function stepRacerPhysics(
   }
   racer.isBoosting = manualBoost || racer.miniTurboTimer > 0;
 
-  // Compute longitudinal acceleration
+  // Compute longitudinal acceleration (real damage & NASCAR drafting effects!)
   const surfaceDrag = racer.offTrack ? 1.85 : 1.0;
   const surfaceTopMult = racer.offTrack ? 0.72 : 1.0;
-  let topSpeed = racer.spec.topSpeed * surfaceTopMult;
-  let accelMult = 1.0;
+  const healthMult = 0.78 + 0.22 * (racer.health / 100);
+  const pitSpeedCap = racer.inPitLane ? 0.44 : 1.0;
+  let topSpeed = racer.spec.topSpeed * surfaceTopMult * healthMult * pitSpeedCap;
+  let accelMult = healthMult;
 
   if (manualBoost) {
     topSpeed *= 1.24 * (0.94 + racer.spec.boostPower * 0.08);
@@ -633,8 +745,9 @@ export function stepRacerPhysics(
     accelMult = Math.max(accelMult, 1.85);
   }
   if (racer.slipstreaming) {
-    topSpeed += 5.5;
-    accelMult *= 1.18;
+    // Stronger authentic NASCAR draft slingshot on Solis 500!
+    topSpeed += track.def.hasPitLane ? 9.5 : 5.5;
+    accelMult *= track.def.hasPitLane ? 1.28 : 1.18;
   }
 
   let longAccel = 0;
@@ -716,9 +829,10 @@ export function stepRacerPhysics(
   racer.angularVel = THREE.MathUtils.lerp(racer.angularVel, desiredAngVel, Math.min(1, dt * (racer.grounded ? 11.5 : 2.5)));
   racer.yaw += racer.angularVel * dt;
 
-  // Lateral grip damping (low during drift = silky controlled slides!)
+  // Lateral grip damping (affected by real tire wear!)
+  const tireGripMult = 0.65 + 0.35 * (racer.tireWear / 100);
   const lateralGrip = racer.grounded
-    ? (racer.driftActive ? 2.15 : racer.offTrack ? 3.8 : 8.2 * racer.spec.handling)
+    ? (racer.driftActive ? 2.15 : racer.offTrack ? 3.8 : 8.2 * racer.spec.handling * tireGripMult)
     : 0.25;
   vLat *= Math.exp(-lateralGrip * dt);
 
@@ -770,12 +884,38 @@ export function stepRacerPhysics(
     }
   }
 
-  // Guardrail deflection (never traps the car!)
+  // Guardrail deflection + Pit Lane opening & short pit wall separation!
   const qAfter = track.queryClosest(racer.pos, racer.sampleIndex);
-  const railLimit = track.maxLateral - 1.25;
-  if (Math.abs(qAfter.lateral) > railLimit) {
-    const sign = Math.sign(qAfter.lateral);
-    const excess = Math.abs(qAfter.lateral) - railLimit;
+  const qAfterFrac = qAfter.s / track.totalLength;
+  const leftLimit = -(track.maxLateral - 1.25);
+  const rightLimit = track.isInPitZone(qAfterFrac)
+    ? track.pitOuterLat - 1.3
+    : track.maxLateral - 1.25;
+
+  // Enforce short separating pit wall (keeps track & pit lane separated except at entry/exit!)
+  if (track.isOnPitWall(qAfterFrac)) {
+    const wallCenter = track.maxLateral + 0.28;
+    const prevLat = q.lateral;
+    if (prevLat < wallCenter && qAfter.lateral > wallCenter - 1.15) {
+      racer.pos.addScaledVector(qAfter.right, -(qAfter.lateral - (wallCenter - 1.15)));
+      const vn = racer.vel.x * qAfter.right.x + racer.vel.z * qAfter.right.z;
+      if (vn > 0) {
+        racer.vel.x -= qAfter.right.x * vn * 1.25;
+        racer.vel.z -= qAfter.right.z * vn * 1.25;
+      }
+    } else if (prevLat >= wallCenter && qAfter.lateral < wallCenter + 1.15) {
+      racer.pos.addScaledVector(qAfter.right, (wallCenter + 1.15) - qAfter.lateral);
+      const vn = racer.vel.x * qAfter.right.x + racer.vel.z * qAfter.right.z;
+      if (vn < 0) {
+        racer.vel.x -= qAfter.right.x * vn * 1.25;
+        racer.vel.z -= qAfter.right.z * vn * 1.25;
+      }
+    }
+  }
+
+  if (qAfter.lateral < leftLimit || qAfter.lateral > rightLimit) {
+    const sign = qAfter.lateral > rightLimit ? 1 : -1;
+    const excess = sign > 0 ? qAfter.lateral - rightLimit : leftLimit - qAfter.lateral;
     racer.pos.addScaledVector(qAfter.right, -sign * excess);
     const vn = racer.vel.x * qAfter.right.x + racer.vel.z * qAfter.right.z;
     if (vn * sign > 0) {
@@ -786,6 +926,10 @@ export function stepRacerPhysics(
       racer.vel.multiplyScalar(impact > 12 ? 0.86 : 0.96);
       if (impact > 3.2) {
         const hitPos = racer.pos.clone().addScaledVector(qAfter.right, sign * 1.1).addScaledVector(qAfter.up, 0.55);
+        // Minor/hard wall rubs gradually wear down the car!
+        if (canDrive) {
+          racer.health = Math.max(10, racer.health - Math.min(10, impact * 0.45));
+        }
         events.onWallHit?.(racer, hitPos, Math.min(1, impact / 22));
       }
       // Daytona-classic hard wall / high-speed corner crash trigger!

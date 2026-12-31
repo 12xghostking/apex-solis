@@ -803,6 +803,19 @@ export class RacingEngine {
           this.showBanner(racer.playerSlot, 'BACK ON TRACK!', 'cyan', 1.0);
         }
       },
+      onPitStart: (racer) => {
+        if (racer.playerSlot >= 0) {
+          this.showBanner(racer.playerSlot, `BOX ${racer.playerSlot + 1} • CREW SERVICING`, 'cyan', 1.6);
+          if (racer.playerSlot === 0) this.audio.playLapChime(false);
+        }
+      },
+      onPitComplete: (racer) => {
+        if (racer.playerSlot >= 0) {
+          this.showBanner(racer.playerSlot, 'GREEN! GO GO GO!', 'green', 1.4);
+          this.gamepads.rumble(racer.playerSlot, 0.25, 0.55, 180);
+          if (racer.playerSlot === 0) this.audio.playBoostBurst(2);
+        }
+      },
       onMiniTurbo: (racer, tier) => {
         if (racer.playerSlot >= 0 && this.phase === 'racing') {
           if (racer.playerSlot === 0) this.audio.playBoostBurst(tier);
@@ -904,6 +917,30 @@ export class RacingEngine {
       }
 
       stepRacerPhysics(r, input, this.racers, this.track, dt, this.raceClock, canDrive, events, this.transmission);
+
+      // Animate 3D Pit Crew Workers + emit air-gun sparks & tire puffs during 5s pit stop!
+      if (r.playerSlot >= 0 && this.world) {
+        const slot = Math.min(2, r.playerSlot);
+        this.world.setPitCrewActive(slot, r.pitActive, r.pitActive ? 1 - r.pitTimer / 5.0 : 0);
+        if (r.pitActive && this.vfx && Math.random() < 0.35) {
+          const sx = (Math.random() < 0.5 ? -1 : 1) * 1.35;
+          const sz = (Math.random() < 0.5 ? -1 : 1) * 1.35;
+          const wp = r.pos.clone().add(new THREE.Vector3(sx, 0.4, sz));
+          this.vfx.spawnSpark(wp, new THREE.Vector3((Math.random() - 0.5) * 4, 2.2, (Math.random() - 0.5) * 4), 0.42, 0.22, 0xffdf7a);
+          this.vfx.spawnSmoke(wp, new THREE.Vector3(0, 1.4, 0), 0.9, 0.55, 0xe8eaed);
+        }
+      }
+
+      // Damaged engine hood smoke (shows wear visually before you pit!)
+      if (!r.crashed && !r.pitActive && r.health < 50 && this.vfx && Math.random() < (r.health < 25 ? 0.55 : 0.25)) {
+        this.vfx.spawnSmoke(
+          r.pos.clone().add(new THREE.Vector3(0, 0.85, 0)),
+          new THREE.Vector3((Math.random() - 0.5) * 2, 2.2 + Math.random() * 1.5, (Math.random() - 0.5) * 2),
+          r.health < 25 ? 1.55 : 1.05,
+          0.75,
+          r.health < 25 ? 0x26292e : 0xb8bec6
+        );
+      }
 
       // Continuous sparks & thick billowing smoke trail during a Daytona-classic tumbling wreck!
       if (r.crashed && this.vfx && Math.random() < 0.65) {
@@ -1156,6 +1193,23 @@ export class RacingEngine {
       return;
     }
 
+    if (player.pitActive) {
+      // Dramatic side 3/4 broadcast camera so you watch all 4 animated 3D pit crew workers servicing your car!
+      const pitCamPos = player.pos
+        .clone()
+        .addScaledVector(fwd, -4.6)
+        .addScaledVector(right, 6.4)
+        .add(new THREE.Vector3(0, 3.1, 0));
+      const pitLook = player.pos.clone().add(new THREE.Vector3(0, 0.9, 0));
+      view.camPos.lerp(pitCamPos, Math.min(1, dt * 6));
+      view.camLook.lerp(pitLook, Math.min(1, dt * 8));
+      view.camera.position.copy(view.camPos);
+      view.camera.lookAt(view.camLook);
+      view.camera.fov = THREE.MathUtils.lerp(view.camera.fov, 48, Math.min(1, dt * 5));
+      view.camera.updateProjectionMatrix();
+      return;
+    }
+
     if (view.cameraMode === 'hood') {
       const hoodPos = player.pos
         .clone()
@@ -1388,6 +1442,12 @@ export class RacingEngine {
         airborne: !r.grounded,
         crashed: r.crashed,
         crashTimer: r.crashTimer,
+        health: Math.round(r.health),
+        tireWear: Math.round(r.tireWear),
+        inPitLane: r.inPitLane,
+        pitActive: r.pitActive,
+        pitTimer: r.pitTimer,
+        pitHint: r.pitHint,
         bannerText: view.bannerText,
         bannerTone: view.bannerTone,
         cameraMode: view.cameraMode,
@@ -1450,6 +1510,12 @@ export class RacingEngine {
       airborne: p1.airborne,
       crashed: p1.crashed,
       crashTimer: p1.crashTimer,
+      health: p1.health,
+      tireWear: p1.tireWear,
+      inPitLane: p1.inPitLane,
+      pitActive: p1.pitActive,
+      pitTimer: p1.pitTimer,
+      pitHint: p1.pitHint,
       bannerText: p1.bannerText,
       bannerTone: p1.bannerTone,
       cameraMode: p1.cameraMode,

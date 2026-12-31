@@ -154,6 +154,12 @@ export interface PlayerHudSnapshot {
   airborne: boolean;
   crashed: boolean;
   crashTimer: number;
+  health: number;         // 0..100 car durability (crashes/rubs wear it down!)
+  tireWear: number;       // 0..100 tire grip life
+  inPitLane: boolean;
+  pitActive: boolean;
+  pitTimer: number;       // 5.0s -> 0.0s countdown
+  pitHint: string | null;
   bannerText: string | null;
   bannerTone: 'gold' | 'cyan' | 'red' | 'green';
   cameraMode: CameraMode;
@@ -193,6 +199,12 @@ export interface HudSnapshot {
   airborne: boolean;
   crashed: boolean;
   crashTimer: number;
+  health: number;         // 0..100 car durability (crashes/rubs wear it down!)
+  tireWear: number;       // 0..100 tire grip life
+  inPitLane: boolean;
+  pitActive: boolean;
+  pitTimer: number;       // 5.0s -> 0.0s countdown
+  pitHint: string | null;
   bannerText: string | null;
   bannerTone: 'gold' | 'cyan' | 'red' | 'green';
   cameraMode: CameraMode;

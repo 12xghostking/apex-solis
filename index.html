@@ -133,6 +133,7 @@
         <div id="banner-toast" class="banner-toast hidden" aria-live="polite"></div>
 
         <div class="hud-center-lower">
+          <div id="pit-pill" class="alert-pill cyan hidden">PIT STOP</div>
           <div id="crash-pill" class="alert-pill danger hidden">CRASH • RESETTING…</div>
           <div id="gear-warning-pill" class="alert-pill warn hidden"></div>
           <div id="wrong-way-pill" class="alert-pill danger hidden">WRONG WAY</div>
@@ -179,6 +180,15 @@
               </div>
               <div class="nitro-bar">
                 <div id="hud-nitro-fill" class="nitro-fill" style="transform: scaleX(0.4)"></div>
+              </div>
+            </div>
+            <div class="health-wrap">
+              <div class="nitro-head">
+                <span class="hud-micro">CAR HP</span>
+                <span id="hud-hp-val" class="mono">100%</span>
+              </div>
+              <div class="health-bar">
+                <div id="hud-hp-fill" class="health-fill" style="transform: scaleX(1)"></div>
               </div>
             </div>
             <div id="manual-hint" class="manual-hint hidden">

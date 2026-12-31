@@ -45,6 +45,7 @@ export interface TrackDefinition {
   laps: number;
   carCount?: number;          // defaults to 6; Speedway uses 20!
   sensitiveCrashes?: boolean; // minor pack touches can spin & trigger pileups
+  hasPitLane?: boolean;       // side pit lane + 5s pit stops + crew workers!
   maxBankRad?: number;        // steeper banking on superspeedway oval
   bankScale?: number;
   roadWidth: number;
@@ -92,6 +93,15 @@ export interface BuiltTrack {
   totalLength: number;
   halfWidth: number;
   maxLateral: number; // barrier distance from center
+  pitStartFrac: number;
+  pitEndFrac: number;
+  pitWallStartFrac: number;
+  pitWallEndFrac: number;
+  pitCenterLat: number;
+  pitOuterLat: number;
+  pitStallFracs: [number, number, number]; // assigned stall fracs for P1, P2, P3!
+  isInPitZone: (frac: number) => boolean;
+  isOnPitWall: (frac: number) => boolean;
   queryClosest: (pos: THREE.Vector3, hintIndex?: number) => TrackQueryResult;
   sampleAtS: (s: number) => TrackSample;
 }
@@ -285,10 +295,11 @@ export const TRACK_DEFS: TrackDefinition[] = [
     laps: 20,
     carCount: 20,
     sensitiveCrashes: true,
-    maxBankRad: 0.34,  // dramatic Daytona-style ~19.5° corner banking!
-    bankScale: 2.35,
-    roadWidth: 30,     // wide 4-lane pack racing!
-    runoffWidth: 5.5,
+    hasPitLane: true,
+    maxBankRad: 0.68,  // extreme Daytona/Talladega-style ~39° steep bowl banking!
+    bankScale: 3.6,
+    roadWidth: 15,     // half road size for intense tight pack racing!
+    runoffWidth: 3.2,
     accentHex: '#ffcb2e',
     tunnels: [],
     bridges: [],
@@ -297,13 +308,13 @@ export const TRACK_DEFS: TrackDefinition[] = [
       [0, 5, -145],     // Tri-oval dogleg entry
       [10, 6, -295],
       [58, 14, -440],   // Turn 1 steep bank entry
-      [185, 22, -520],  // Turn 1-2 apex
+      [185, 22, -520],  // Turn 1-2 apex (~39° bank!)
       [340, 22, -510],  // Turn 2 exit
       [455, 13, -415],
       [485, 7, -230],   // Massive Backstretch
       [485, 7, 0],
       [485, 7, 230],
-      [452, 14, 415],   // Turn 3 bank entry
+      [452, 14, 415],   // Turn 3 bank entry (~39° bank!)
       [335, 22, 515],   // Turn 3-4 apex
       [182, 22, 515],   // Turn 4 exit
       [58, 14, 430],
@@ -441,6 +452,19 @@ export function buildTrack(id: TrackId, sampleCount = 840): BuiltTrack {
   const halfWidth = def.roadWidth * 0.5;
   const maxLateral = halfWidth + def.runoffWidth;
 
+  // Pit lane dimensions on right/inside edge of start/finish straight (Solis 500!)
+  const pitStartFrac = 0.895;
+  const pitEndFrac = 0.118;
+  const pitWallStartFrac = 0.922;
+  const pitWallEndFrac = 0.092;
+  const pitCenterLat = maxLateral + 4.8;
+  const pitOuterLat = maxLateral + 9.2;
+  const pitStallFracs: [number, number, number] = [0.018, 0.042, 0.066];
+  const isInPitZone = (frac: number): boolean =>
+    Boolean(def.hasPitLane) && (frac >= pitStartFrac || frac <= pitEndFrac);
+  const isOnPitWall = (frac: number): boolean =>
+    Boolean(def.hasPitLane) && (frac >= pitWallStartFrac || frac <= pitWallEndFrac);
+
   const sampleAtS = (s: number): TrackSample => {
     let wrapped = s % totalLength;
     if (wrapped < 0) wrapped += totalLength;
@@ -534,6 +558,15 @@ export function buildTrack(id: TrackId, sampleCount = 840): BuiltTrack {
     totalLength,
     halfWidth,
     maxLateral,
+    pitStartFrac,
+    pitEndFrac,
+    pitWallStartFrac,
+    pitWallEndFrac,
+    pitCenterLat,
+    pitOuterLat,
+    pitStallFracs,
+    isInPitZone,
+    isOnPitWall,
     queryClosest,
     sampleAtS,
   };
