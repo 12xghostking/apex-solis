@@ -1,4 +1,4 @@
-export type TrackId = 'solis' | 'alpine' | 'midnight';
+export type TrackId = 'solis' | 'alpine' | 'midnight' | 'speedway';
 export type CarId = 'rosso' | 'azure' | 'solaris';
 export type GamePhase = 'title' | 'countdown' | 'racing' | 'paused' | 'finished';
 export type CameraMode = 'chase' | 'hood' | 'orbit';
@@ -89,6 +89,20 @@ export const RIVAL_LIVERIES: Array<{
   { name: 'E. Lindqvist', primary: '#f2c12e', secondary: '#1a1a1d', accent: '#111111', caliper: '#ff4d2e' },
   { name: 'M. Valente', primary: '#1f4e8c', secondary: '#0d1420', accent: '#ff9233', caliper: '#ff9233' },
   { name: 'S. Mercer', primary: '#6f7d8c', secondary: '#161b22', accent: '#27e1c1', caliper: '#27e1c1' },
+  { name: 'D. Earnhart', primary: '#14161a', secondary: '#d92626', accent: '#f6f6f2', caliper: '#ff3b4d' },
+  { name: 'C. Petty', primary: '#22b8cf', secondary: '#132230', accent: '#ff4d2e', caliper: '#ffd43b' },
+  { name: 'L. Montoya', primary: '#e03131', secondary: '#f8f9fa', accent: '#ffd43b', caliper: '#ffd43b' },
+  { name: 'J. Gordon', primary: '#2b47c9', secondary: '#ff6b2b', accent: '#ffe066', caliper: '#ffe066' },
+  { name: 'R. Wallace', primary: '#f59f00', secondary: '#1a1b20', accent: '#ffffff', caliper: '#ff922b' },
+  { name: 'T. Stewart', primary: '#c2255c', secondary: '#1c1d22', accent: '#f8f9fa', caliper: '#fcc419' },
+  { name: 'H. Hamlin', primary: '#6741d9', secondary: '#151226', accent: '#ff8787', caliper: '#63e6be' },
+  { name: 'K. Busch', primary: '#94d82d', secondary: '#171c12', accent: '#111111', caliper: '#ffe066' },
+  { name: 'B. Keselowski', primary: '#1864ab', secondary: '#f1f3f5', accent: '#ffd43b', caliper: '#74c0fc' },
+  { name: 'A. Senna', primary: '#fcc419', secondary: '#19692c', accent: '#0b4f8c', caliper: '#ffffff' },
+  { name: 'M. Andretti', primary: '#f76707', secondary: '#141414', accent: '#22b8cf', caliper: '#22b8cf' },
+  { name: 'C. Elliott', primary: '#364fc7', secondary: '#e9ecef', accent: '#ff3b4d', caliper: '#ff3b4d' },
+  { name: 'N. Lauda', primary: '#a61e4d', secondary: '#f8f9fa', accent: '#ffd43b', caliper: '#ffd43b' },
+  { name: 'J. Logano', primary: '#ffec99', secondary: '#c92a2a', accent: '#212529', caliper: '#ff6b6b' },
 ];
 
 export interface InputState {
@@ -138,6 +152,8 @@ export interface PlayerHudSnapshot {
   slipstreaming: boolean;
   offTrack: boolean;
   airborne: boolean;
+  crashed: boolean;
+  crashTimer: number;
   bannerText: string | null;
   bannerTone: 'gold' | 'cyan' | 'red' | 'green';
   cameraMode: CameraMode;
@@ -175,6 +191,8 @@ export interface HudSnapshot {
   slipstreaming: boolean;
   offTrack: boolean;
   airborne: boolean;
+  crashed: boolean;
+  crashTimer: number;
   bannerText: string | null;
   bannerTone: 'gold' | 'cyan' | 'red' | 'green';
   cameraMode: CameraMode;

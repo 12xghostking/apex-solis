@@ -267,6 +267,32 @@ export class VfxSystem {
     }
   }
 
+  /** Dramatic Daytona-classic crash explosion: fireball flash + sparks + billowing smoke! */
+  public triggerCrashExplosion(pos: THREE.Vector3, carColorHex: string): void {
+    const carColor = new THREE.Color(carColorHex).getHex();
+    // Bright orange/white shower of metallic sparks
+    this.burstSparks(pos, 28, 0xffaa2b, 17);
+    this.burstSparks(pos, 16, 0xfff3c4, 14);
+    // Painted debris flakes flying off the car!
+    this.burstSparks(pos, 10, carColor, 13);
+    // Dense billowing crash smoke & dust cloud
+    for (let i = 0; i < 14; i++) {
+      const vel = new THREE.Vector3(
+        (Math.random() - 0.5) * 9,
+        2.5 + Math.random() * 6.5,
+        (Math.random() - 0.5) * 9
+      );
+      const col = i < 4 ? 0x2b2d30 : i < 9 ? 0xd8dce0 : 0xff9f40;
+      this.spawnSmoke(
+        pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 1.6, 0.4, (Math.random() - 0.5) * 1.6)),
+        vel,
+        i < 4 ? 2.8 : 2.1,
+        0.95 + Math.random() * 0.65,
+        col
+      );
+    }
+  }
+
   public update(dt: number): void {
     // Slowly fade oldest skidmarks
     for (let i = 0; i < this.skidAlpha.length; i++) {

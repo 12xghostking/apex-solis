@@ -67,6 +67,15 @@ export interface RacerState {
   trackUp: THREE.Vector3;
   quat: THREE.Quaternion;
 
+  // Daytona-classic crash & tumble animation state
+  crashed: boolean;
+  crashTimer: number;      // counts down 2.0s -> auto reset onto track!
+  invulnTimer: number;     // brief protection after respawn so you don't re-wreck instantly
+  crashSpinVel: number;
+  crashFlipVel: number;
+  crashPitch: number;
+  crashRoll: number;
+
   // Skid history
   prevRearLeft: THREE.Vector3;
   prevRearRight: THREE.Vector3;
@@ -82,6 +91,8 @@ export interface RacerState {
 export interface PhysicsEvents {
   onWallHit?: (racer: RacerState, pos: THREE.Vector3, intensity: number) => void;
   onCarHit?: (a: RacerState, b: RacerState, pos: THREE.Vector3, intensity: number) => void;
+  onCrash?: (racer: RacerState, pos: THREE.Vector3, reason: 'wall' | 'car' | 'corner') => void;
+  onCrashReset?: (racer: RacerState) => void;
   onMiniTurbo?: (racer: RacerState, tier: number) => void;
   onGearShift?: (racer: RacerState, newGear: number, upshift: boolean, cleanWithClutch: boolean) => void;
   onLapComplete?: (racer: RacerState, completedLap: number, lapTime: number, isBest: boolean) => void;
@@ -104,12 +115,14 @@ export function createRacer(
   gridSlot: number,
   playerSlot = -1
 ): RacerState {
-  // Staggered 2-by-2 F1 grid behind the start line
-  const row = Math.floor(gridSlot / 2);
-  const col = gridSlot % 2 === 0 ? -1 : 1;
-  const startS = (track.totalLength - 10 - row * 9.5) % track.totalLength;
+  // Staggered grid: 4-wide Daytona pack on 20-car speedway, 2-wide F1 grid on road courses!
+  const colsPerRow = (track.def.carCount ?? 6) >= 12 ? 4 : 2;
+  const row = Math.floor(gridSlot / colsPerRow);
+  const colIdx = gridSlot % colsPerRow;
+  const latSpacing = colsPerRow === 4 ? 5.6 : 4.2;
+  const lat = (colIdx - (colsPerRow - 1) * 0.5) * latSpacing;
+  const startS = (track.totalLength - 12 - row * 10.2) % track.totalLength;
   const s = track.sampleAtS(startS);
-  const lat = col * 3.8;
   const pos = s.pos.clone().addScaledVector(s.right, lat);
   pos.y += 0.08;
   // Yaw faces forward along tangent (-Z local faces tangent)
@@ -171,6 +184,13 @@ export function createRacer(
     gearWarningTimer: 0,
     rpmNorm: 0.25,
     shiftPopTimer: 0,
+    crashed: false,
+    crashTimer: 0,
+    invulnTimer: 0,
+    crashSpinVel: 0,
+    crashFlipVel: 0,
+    crashPitch: 0,
+    crashRoll: 0,
     trackUp: s.up.clone(),
     quat: new THREE.Quaternion(),
     prevRearLeft: new THREE.Vector3(),
@@ -204,8 +224,40 @@ export function resetRacerToTrack(racer: RacerState, track: BuiltTrack): void {
   racer.wrongWay = false;
   racer.grounded = true;
   racer.airborneTime = 0;
+  racer.crashed = false;
+  racer.crashTimer = 0;
+  racer.crashSpinVel = 0;
+  racer.crashFlipVel = 0;
+  racer.crashPitch = 0;
+  racer.crashRoll = 0;
+  racer.invulnTimer = 1.6;
   racer.trackUp.copy(s.up);
   syncRacerOrientation(racer, 1);
+}
+
+/** Triggers a dramatic Daytona-style spin + barrel-roll crash that auto-resets after 2.0 seconds! */
+export function triggerRacerCrash(
+  racer: RacerState,
+  reason: 'wall' | 'car' | 'corner',
+  events: PhysicsEvents,
+  launchUp = 8.5,
+  spinSign = 0
+): void {
+  if (racer.crashed || racer.invulnTimer > 0) return;
+  racer.crashed = true;
+  racer.crashTimer = 2.0; // EXACTLY 2-second crash reset requested!
+  racer.driftActive = false;
+  racer.driftTier = 0;
+  racer.driftScore = 0;
+  racer.isBoosting = false;
+  racer.miniTurboTimer = 0;
+  const dir = spinSign !== 0 ? Math.sign(spinSign) : Math.random() < 0.5 ? -1 : 1;
+  racer.crashSpinVel = dir * (6.8 + Math.random() * 4.5);
+  racer.crashFlipVel = dir * (5.2 + Math.random() * 3.8);
+  racer.vel.y = Math.max(racer.vel.y, launchUp);
+  racer.grounded = false;
+  racer.airborneTime = 0;
+  events.onCrash?.(racer, racer.pos.clone().add(new THREE.Vector3(0, 0.85, 0)), reason);
 }
 
 function syncRacerOrientation(racer: RacerState, blend: number): void {
@@ -341,6 +393,70 @@ export function stepRacerPhysics(
     racer.rpmNorm = THREE.MathUtils.lerp(racer.rpmNorm, revTarget, Math.min(1, dt * 10));
     racer.driftActive = false;
     racer.isBoosting = false;
+    return;
+  }
+
+  if (racer.invulnTimer > 0) {
+    racer.invulnTimer = Math.max(0, racer.invulnTimer - dt);
+  }
+
+  // --- Daytona-classic tumbling crash physics (auto-resets after 2.0s!) ---
+  if (racer.crashed) {
+    racer.crashTimer -= dt;
+    racer.yaw += racer.crashSpinVel * dt;
+    racer.crashRoll += racer.crashFlipVel * dt;
+    racer.crashPitch += racer.crashFlipVel * 0.48 * dt;
+    racer.crashSpinVel *= Math.exp(-0.9 * dt);
+    racer.crashFlipVel *= Math.exp(-0.85 * dt);
+
+    // Tumble & bounce across the asphalt so trailing cars can pile up!
+    racer.vel.x *= Math.exp(-1.15 * dt);
+    racer.vel.z *= Math.exp(-1.15 * dt);
+    racer.vel.y -= 26.5 * dt;
+    racer.pos.x += racer.vel.x * dt;
+    racer.pos.y += racer.vel.y * dt;
+    racer.pos.z += racer.vel.z * dt;
+
+    const qc = track.queryClosest(racer.pos, racer.sampleIndex);
+    racer.sampleIndex = qc.sampleIndex;
+    const roadYc = qc.point.y + qc.lateral * qc.right.y;
+    if (racer.pos.y <= roadYc) {
+      racer.pos.y = roadYc;
+      if (Math.abs(racer.vel.y) > 2.5) {
+        racer.vel.y = -racer.vel.y * 0.42;
+      } else {
+        racer.vel.y = 0;
+      }
+      racer.vel.x *= 0.96;
+      racer.vel.z *= 0.96;
+    }
+
+    // Keep tumbling wreck inside the track catch-fence / barrier!
+    const railLimit = track.maxLateral - 1.3;
+    if (Math.abs(qc.lateral) > railLimit) {
+      const sign = Math.sign(qc.lateral);
+      racer.pos.addScaledVector(qc.right, -sign * (Math.abs(qc.lateral) - railLimit));
+      const vn = racer.vel.x * qc.right.x + racer.vel.z * qc.right.z;
+      if (vn * sign > 0) {
+        racer.vel.x -= qc.right.x * vn * 1.45;
+        racer.vel.z -= qc.right.z * vn * 1.45;
+      }
+    }
+
+    racer.pitch = racer.crashPitch;
+    racer.roll = racer.crashRoll;
+    racer.speed = Math.hypot(racer.vel.x, racer.vel.z);
+    syncRacerOrientation(racer, 1);
+
+    if (racer.crashTimer <= 0) {
+      // Smooth rolling respawn onto track centerline after 2.0 seconds!
+      const sr = track.samples[racer.sampleIndex];
+      resetRacerToTrack(racer, track);
+      const launchSpd = track.def.sensitiveCrashes ? 28 : 16;
+      racer.vel.copy(sr.tangent).multiplyScalar(launchSpd);
+      racer.speed = launchSpd;
+      events.onCrashReset?.(racer);
+    }
     return;
   }
 
@@ -672,6 +788,12 @@ export function stepRacerPhysics(
         const hitPos = racer.pos.clone().addScaledVector(qAfter.right, sign * 1.1).addScaledVector(qAfter.up, 0.55);
         events.onWallHit?.(racer, hitPos, Math.min(1, impact / 22));
       }
+      // Daytona-classic hard wall / high-speed corner crash trigger!
+      const wallCrashThreshold = track.def.sensitiveCrashes ? 7.2 : 14.5;
+      if (canDrive && impact >= wallCrashThreshold && Math.abs(vFwd) > 22) {
+        const isCorner = Math.abs(qAfter.curvature) > 0.008;
+        triggerRacerCrash(racer, isCorner ? 'corner' : 'wall', events, 8.5 + Math.min(5, impact * 0.28), sign);
+      }
     }
   }
 
@@ -771,24 +893,31 @@ export function stepRacerPhysics(
   racer.totalProgress = (racer.lap - 1) * track.totalLength + lapMeters;
 }
 
-export function resolveCarCollisions(racers: RacerState[], events: PhysicsEvents): void {
-  const minDist = 2.65;
+export function resolveCarCollisions(
+  racers: RacerState[],
+  events: PhysicsEvents,
+  sensitiveCrashes = false,
+  canDrive = true
+): void {
+  const minDist = 2.68;
   const minDistSq = minDist * minDist;
   for (let i = 0; i < racers.length; i++) {
     for (let j = i + 1; j < racers.length; j++) {
       const a = racers[i];
       const b = racers[j];
+      // Brief post-reset invulnerability lets players rejoin pack cleanly
+      if (a.invulnTimer > 0 || b.invulnTimer > 0) continue;
       const dx = b.pos.x - a.pos.x;
       const dz = b.pos.z - a.pos.z;
       const dy = Math.abs(b.pos.y - a.pos.y);
-      if (dy > 2.2) continue;
+      if (dy > 2.4) continue;
       const d2 = dx * dx + dz * dz;
       if (d2 >= minDistSq || d2 < 0.0001) continue;
 
       const d = Math.sqrt(d2);
       const nx = dx / d;
       const nz = dz / d;
-      const overlap = (minDist - d) * 0.52;
+      const overlap = (minDist - d) * 0.54;
       a.pos.x -= nx * overlap;
       a.pos.z -= nz * overlap;
       b.pos.x += nx * overlap;
@@ -798,7 +927,8 @@ export function resolveCarCollisions(racers: RacerState[], events: PhysicsEvents
       const rvz = b.vel.z - a.vel.z;
       const relAlong = rvx * nx + rvz * nz;
       if (relAlong < 0) {
-        const impulse = -relAlong * 0.68;
+        const impact = Math.abs(relAlong);
+        const impulse = impact * 0.72;
         a.vel.x -= nx * impulse;
         a.vel.z -= nz * impulse;
         b.vel.x += nx * impulse;
@@ -808,7 +938,22 @@ export function resolveCarCollisions(racers: RacerState[], events: PhysicsEvents
           Math.max(a.pos.y, b.pos.y) + 0.65,
           (a.pos.z + b.pos.z) * 0.5
         );
-        events.onCarHit?.(a, b, hitPos, Math.min(1, Math.abs(relAlong) / 18));
+        events.onCarHit?.(a, b, hitPos, Math.min(1, impact / 18));
+
+        if (canDrive) {
+          const hitWreck = a.crashed || b.crashed;
+          const speedMax = Math.max(Math.abs(a.speed), Math.abs(b.speed));
+          // On Solis 500 Speedway: minor pack touches trigger chain-reaction "Big One" pileups!
+          const crashThresh = hitWreck ? (sensitiveCrashes ? 2.8 : 7.5) : sensitiveCrashes ? 4.2 : 11.5;
+          if (impact >= crashThresh && speedMax > 18) {
+            if (!a.crashed && (sensitiveCrashes || hitWreck || impact >= 12.5)) {
+              triggerRacerCrash(a, 'car', events, sensitiveCrashes ? 7.5 : 9.0, -nx);
+            }
+            if (!b.crashed && (sensitiveCrashes || hitWreck || impact >= 12.5)) {
+              triggerRacerCrash(b, 'car', events, sensitiveCrashes ? 7.5 : 9.0, nx);
+            }
+          }
+        }
       }
     }
   }

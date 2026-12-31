@@ -222,7 +222,7 @@ function createSkyDome(track: BuiltTrack): {
     `,
   });
 
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(1400, 32, 20), mat);
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(2400, 32, 20), mat);
   return { mesh, uniforms };
 }
 
@@ -295,7 +295,7 @@ function createWaterPlane(track: BuiltTrack): {
     `,
   });
 
-  const geo = new THREE.PlaneGeometry(2400, 2400, 80, 80);
+  const geo = new THREE.PlaneGeometry(3600, 3600, 80, 80);
   geo.rotateX(-Math.PI / 2);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.y = pal.waterLevel;
@@ -324,11 +324,25 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
   group.add(sky.mesh);
   disposables.push(sky.mesh.geometry, sky.mesh.material as THREE.Material);
 
-  // --- 2. Ocean / Water ---
+  // --- 2. Ocean / Water OR Massive Stadium Infield Grass (for Solis 500!) ---
   const water = pal.hasWater ? createWaterPlane(track) : null;
   if (water) {
     group.add(water.mesh);
     disposables.push(water.mesh.geometry, water.mesh.material as THREE.Material);
+  } else {
+    const grassGeo = trackGeo(new THREE.PlaneGeometry(3400, 3400));
+    grassGeo.rotateX(-Math.PI / 2);
+    const grassMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: textures.terrainMap,
+        roughness: 0.96,
+        metalness: 0.0,
+      })
+    );
+    const grass = new THREE.Mesh(grassGeo, grassMat);
+    grass.position.y = 4.2;
+    grass.receiveShadow = true;
+    group.add(grass);
   }
 
   // --- 3. Sculpted Distant Mountains / Island Ring ---
@@ -351,11 +365,11 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
   const mtnBaseColor = new THREE.Color(pal.cliffColor);
   for (let i = 0; i < mtnCount; i++) {
     const angle = (i / mtnCount) * Math.PI * 2 + (seeded(i * 3.1) - 0.5) * 0.14;
-    const rad = 430 + seeded(i * 7.7) * 360;
-    const x = Math.cos(angle) * rad + 95;
+    const rad = 760 + seeded(i * 7.7) * 520;
+    const x = Math.cos(angle) * rad + 220;
     const z = Math.sin(angle) * rad;
-    const h = 75 + seeded(i * 11.3) * 145;
-    const w = 68 + seeded(i * 5.9) * 90;
+    const h = 95 + seeded(i * 11.3) * 185;
+    const w = 92 + seeded(i * 5.9) * 125;
     dummy.position.set(x, pal.waterLevel + h * 0.42 - 12, z);
     dummy.rotation.set(0, seeded(i * 2.3) * Math.PI * 2, 0);
     dummy.scale.set(w, h, w * (0.7 + seeded(i * 4.1) * 0.5));
@@ -1138,6 +1152,71 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
     terraces.instanceMatrix.needsUpdate = true;
     roofs.instanceMatrix.needsUpdate = true;
     group.add(villas, terraces, roofs);
+  } else if (track.def.id === 'speedway') {
+    // Daytona-style infield garages, catch-fence stanchions, and towering stadium light masts!
+    const mastGeo = trackGeo(new THREE.CylinderGeometry(0.45, 0.7, 36, 8));
+    const mastMat = trackMat(new THREE.MeshStandardMaterial({ color: '#cfd6de', metalness: 0.65, roughness: 0.4 }));
+    const headGeo = trackGeo(new THREE.BoxGeometry(8.5, 3.2, 1.4));
+    const headMat = trackMat(new THREE.MeshBasicMaterial({ color: '#fff4d6' }));
+    const mastMats: THREE.Matrix4[] = [];
+    const headMats: THREE.Matrix4[] = [];
+    for (let i = 0; i < track.samples.length; i += 36) {
+      const s = track.samples[i];
+      const base = s.pos.clone().addScaledVector(s.right, -(maxLat + 6.5));
+      dummy.position.set(base.x, base.y + 17.5, base.z);
+      dummy.rotation.set(0, Math.atan2(-s.right.x, -s.right.z), 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      mastMats.push(dummy.matrix.clone());
+
+      dummy.position.set(base.x + s.right.x * 2.0, base.y + 35.5, base.z + s.right.z * 2.0);
+      dummy.rotation.set(0.28, Math.atan2(-s.right.x, -s.right.z), 0);
+      dummy.updateMatrix();
+      headMats.push(dummy.matrix.clone());
+    }
+    const masts = new THREE.InstancedMesh(mastGeo, mastMat, mastMats.length);
+    const heads = new THREE.InstancedMesh(headGeo, headMat, headMats.length);
+    mastMats.forEach((m, i) => masts.setMatrixAt(i, m));
+    headMats.forEach((m, i) => heads.setMatrixAt(i, m));
+    masts.instanceMatrix.needsUpdate = true;
+    heads.instanceMatrix.needsUpdate = true;
+    group.add(masts, heads);
+
+    // Massive outer Daytona-style steel catch-fence ribbon above the barrier
+    const fenceGeo = trackGeo(
+      buildTrackRibbon(
+        track,
+        [
+          { lat: -maxLat - 0.65, y: 1.05, u: 0 },
+          { lat: -maxLat - 0.65, y: 4.8, u: 1 },
+        ],
+        12
+      )
+    );
+    const fenceMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#b8c3d0',
+        wireframe: true,
+        transparent: true,
+        opacity: 0.32,
+      })
+    );
+    group.add(new THREE.Mesh(fenceGeo, fenceMat));
+
+    // Infield pit-wall garages & sponsor tents centered at (240, 5, 0)
+    const garGeo = trackGeo(new THREE.BoxGeometry(1, 1, 1));
+    const garMat = trackMat(new THREE.MeshStandardMaterial({ map: textures.standMap, roughness: 0.72 }));
+    const garages = new THREE.InstancedMesh(garGeo, garMat, 14);
+    for (let i = 0; i < 14; i++) {
+      const z = -220 + i * 34;
+      dummy.position.set(175 + (i % 2) * 85, 8.5, z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(22, 8.5, 24);
+      dummy.updateMatrix();
+      garages.setMatrixAt(i, dummy.matrix);
+    }
+    garages.instanceMatrix.needsUpdate = true;
+    group.add(garages);
   }
 
   // --- 14. Floating sailboats / yachts on ocean ---
@@ -1267,7 +1346,7 @@ export function buildWorld(track: BuiltTrack, textures: ProceduralTextures): Bui
       `,
     })
   );
-  const mistGeo = trackGeo(new THREE.PlaneGeometry(1900, 1900, 1, 1));
+  const mistGeo = trackGeo(new THREE.PlaneGeometry(3200, 3200, 1, 1));
   mistGeo.rotateX(-Math.PI / 2);
   const mistLayerA = new THREE.Mesh(mistGeo, mistMat);
   mistLayerA.position.y = pal.waterLevel + 4.8;

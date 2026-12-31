@@ -55,6 +55,7 @@ const clutchWrap = document.getElementById('clutch-wrap') as HTMLElement;
 const hudClutchVal = document.getElementById('hud-clutch-val') as HTMLElement;
 const hudClutchFill = document.getElementById('hud-clutch-fill') as HTMLElement;
 const manualHint = document.getElementById('manual-hint') as HTMLElement;
+const crashPill = document.getElementById('crash-pill') as HTMLElement;
 const gearWarningPill = document.getElementById('gear-warning-pill') as HTMLElement;
 const hudNitroVal = document.getElementById('hud-nitro-val') as HTMLElement;
 const hudNitroFill = document.getElementById('hud-nitro-fill') as HTMLElement;
@@ -212,7 +213,15 @@ function updateSplitHud(players: PlayerHudSnapshot[], totalLaps: number, countdo
     nFill.style.transform = `scaleX(${Math.max(0, Math.min(1, p.nitro / 100))})`;
 
     const alertEl = pane.querySelector('.sp-center-alert') as HTMLElement;
-    const alertText = p.wrongWay ? 'WRONG WAY' : p.bannerText ? p.bannerText : p.offTrack ? 'OFF TRACK' : '';
+    const alertText = p.crashed
+      ? `CRASH! RESET ${p.crashTimer.toFixed(1)}s`
+      : p.wrongWay
+      ? 'WRONG WAY'
+      : p.bannerText
+      ? p.bannerText
+      : p.offTrack
+      ? 'OFF TRACK'
+      : '';
     if (alertText && phase === 'racing') {
       alertEl.classList.remove('hidden');
       alertEl.textContent = alertText;
@@ -327,7 +336,11 @@ function handleHudUpdate(snap: HudSnapshot): void {
       lastBannerText = '';
     }
 
-    wrongWayPill.classList.toggle('hidden', !snap.wrongWay || snap.phase !== 'racing');
+    crashPill.classList.toggle('hidden', !snap.crashed || snap.phase !== 'racing');
+    if (snap.crashed) {
+      crashPill.textContent = `CRASH! • RESET IN ${snap.crashTimer.toFixed(1)}s`;
+    }
+    wrongWayPill.classList.toggle('hidden', !snap.wrongWay || snap.crashed || snap.phase !== 'racing');
     slipstreamPill.classList.toggle('hidden', !snap.slipstreaming || snap.phase !== 'racing');
     offtrackPill.classList.toggle('hidden', !snap.offTrack || snap.wrongWay || snap.phase !== 'racing');
     driftPill.classList.toggle('hidden', !snap.driftActive || snap.phase !== 'racing');
@@ -406,7 +419,8 @@ function refreshTrackCards(): void {
     btn.setAttribute('role', 'radio');
     btn.setAttribute('aria-checked', String(active));
     const pathD = buildTrackSvgPath(t.id, 120, 12);
-    const bestText = rec.bestRaceMs !== null ? `Best ${formatTime(rec.bestRaceMs)}` : t.difficulty;
+    const metaLabel = t.carCount && t.carCount > 6 ? `${t.laps}L · ${t.carCount} CARS` : t.difficulty;
+    const bestText = rec.bestRaceMs !== null ? `Best ${formatTime(rec.bestRaceMs)}` : metaLabel;
     btn.innerHTML = `
       <div class="track-svg-wrap">
         <svg viewBox="0 0 120 120" aria-hidden="true">

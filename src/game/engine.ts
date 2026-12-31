@@ -526,9 +526,9 @@ export class RacingEngine {
       if (!pCarIds.includes(defId)) pCarIds.push(defId);
     }
 
-    const totalCars = 6;
-    // Place human players close in mid-pack (slots 3, 2, 4) for immediate action
-    const humanGridSlots = [3, 2, 4];
+    const totalCars = this.track.def.carCount ?? 6;
+    // Place human players right inside the pack for instant Daytona pack-racing thrills!
+    const humanGridSlots = totalCars >= 12 ? [9, 10, 11] : [3, 2, 4];
     const usedGrid = new Set<number>();
 
     for (let slot = 0; slot < this.playerCount; slot++) {
@@ -782,6 +782,27 @@ export class RacingEngine {
           if (a.playerSlot >= 0 || b.playerSlot >= 0) this.audio.playImpact(intensity);
         }
       },
+      onCrash: (racer, pos, reason) => {
+        this.vfx?.triggerCrashExplosion(pos, racer.color);
+        if (this.phase === 'racing') {
+          if (racer.playerSlot >= 0) {
+            const v = this.views[racer.playerSlot];
+            if (v) v.camShake = Math.max(v.camShake, 1.0);
+            const label = reason === 'corner' ? 'CORNER CRASH!' : reason === 'wall' ? 'WALL CRASH!' : 'CRASH PILEUP!';
+            this.showBanner(racer.playerSlot, label, 'red', 1.9);
+            this.gamepads.rumble(racer.playerSlot, 1.0, 0.85, 360);
+            this.audio.playCrashExplosion();
+          } else if (leadPlayer.pos.distanceTo(pos) < 85) {
+            // Nearby AI pileup boom!
+            this.audio.playCrashExplosion();
+          }
+        }
+      },
+      onCrashReset: (racer) => {
+        if (racer.playerSlot >= 0 && this.phase === 'racing') {
+          this.showBanner(racer.playerSlot, 'BACK ON TRACK!', 'cyan', 1.0);
+        }
+      },
       onMiniTurbo: (racer, tier) => {
         if (racer.playerSlot >= 0 && this.phase === 'racing') {
           if (racer.playerSlot === 0) this.audio.playBoostBurst(tier);
@@ -884,6 +905,26 @@ export class RacingEngine {
 
       stepRacerPhysics(r, input, this.racers, this.track, dt, this.raceClock, canDrive, events, this.transmission);
 
+      // Continuous sparks & thick billowing smoke trail during a Daytona-classic tumbling wreck!
+      if (r.crashed && this.vfx && Math.random() < 0.65) {
+        this.vfx.spawnSmoke(
+          r.pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 1.4, 0.9, (Math.random() - 0.5) * 1.4)),
+          new THREE.Vector3((Math.random() - 0.5) * 3, 2.5 + Math.random() * 2.5, (Math.random() - 0.5) * 3),
+          2.2,
+          0.9,
+          Math.random() < 0.4 ? 0x2d3035 : 0xd8dce0
+        );
+        if (Math.random() < 0.55) {
+          this.vfx.spawnSpark(
+            r.pos.clone().add(new THREE.Vector3(0, 0.5, 0)),
+            new THREE.Vector3((Math.random() - 0.5) * 14, 3 + Math.random() * 7, (Math.random() - 0.5) * 14),
+            0.7,
+            0.35,
+            Math.random() < 0.5 ? 0xffae33 : 0xfff3c4
+          );
+        }
+      }
+
       // Gentle continuous controller rumble on off-track gravel or nitro boost
       if (r.playerSlot >= 0 && this.phase === 'racing' && Math.random() < 0.14) {
         if (r.offTrack && Math.abs(r.speed) > 12) {
@@ -976,7 +1017,7 @@ export class RacingEngine {
       }
     }
 
-    resolveCarCollisions(this.racers, events);
+    resolveCarCollisions(this.racers, events, Boolean(this.track.def.sensitiveCrashes), canDrive);
 
     // Record 1P ghost at 15 Hz
     if (this.phase === 'racing' && this.playerCount === 1) {
@@ -1047,6 +1088,8 @@ export class RacingEngine {
       rig.root.quaternion.copy(r.quat);
       rig.bodyGroup.rotation.x = r.pitch;
       rig.bodyGroup.rotation.z = -r.roll;
+      // Subtle invulnerability blink right after 2s crash reset
+      rig.root.visible = r.invulnTimer > 0 ? Math.floor(r.invulnTimer * 14) % 2 === 0 : true;
 
       rig.wheelPivots[0].rotation.y = r.steerAngle;
       rig.wheelPivots[1].rotation.y = r.steerAngle;
@@ -1128,8 +1171,10 @@ export class RacingEngine {
     }
 
     const boostBack = player.isBoosting ? 1.85 * motionScale : 0;
-    const dist = 9.3 + speedNorm * 1.45 + boostBack;
-    const height = 4.1 + speedNorm * 0.35;
+    const crashPull = player.crashed ? 4.4 : 0;
+    const crashLift = player.crashed ? 1.9 : 0;
+    const dist = 9.3 + speedNorm * 1.45 + boostBack + crashPull;
+    const height = 4.1 + speedNorm * 0.35 + crashLift;
     const velDir =
       player.speed > 10
         ? new THREE.Vector3(player.vel.x, 0, player.vel.z).normalize().lerp(fwd, 0.45).normalize()
@@ -1146,7 +1191,7 @@ export class RacingEngine {
       .addScaledVector(right, player.lateralSpeed * 0.08)
       .add(new THREE.Vector3(0, 1.4, 0));
 
-    view.camPos.lerp(desiredPos, Math.min(1, dt * (this.phase === 'countdown' ? 6 : 9.5)));
+    view.camPos.lerp(desiredPos, Math.min(1, dt * (player.crashed ? 5.2 : this.phase === 'countdown' ? 6 : 9.5)));
     view.camLook.lerp(desiredLook, Math.min(1, dt * 13));
 
     // Layered harmonic camera trauma shake (speed vibration, drift shudder, curbs, gear kicks, impacts!)
@@ -1341,6 +1386,8 @@ export class RacingEngine {
         slipstreaming: r.slipstreaming,
         offTrack: r.offTrack,
         airborne: !r.grounded,
+        crashed: r.crashed,
+        crashTimer: r.crashTimer,
         bannerText: view.bannerText,
         bannerTone: view.bannerTone,
         cameraMode: view.cameraMode,
@@ -1401,6 +1448,8 @@ export class RacingEngine {
       slipstreaming: p1.slipstreaming,
       offTrack: p1.offTrack,
       airborne: p1.airborne,
+      crashed: p1.crashed,
+      crashTimer: p1.crashTimer,
       bannerText: p1.bannerText,
       bannerTone: p1.bannerTone,
       cameraMode: p1.cameraMode,

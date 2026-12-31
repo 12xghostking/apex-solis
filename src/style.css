@@ -614,7 +614,7 @@ body {
   border-radius: 16px;
   padding: clamp(0.65rem, 1.1vw, 1rem);
   display: grid;
-  grid-template-columns: 1.25fr 1.1fr auto;
+  grid-template-columns: 1.4fr 1.05fr auto;
   gap: clamp(0.65rem, 1.2vw, 1.15rem);
   align-items: center;
   max-width: 1220px;
@@ -641,6 +641,16 @@ body {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.42rem;
+}
+
+.tracks-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (max-width: 720px) {
+  .tracks-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .select-card {
@@ -1479,6 +1489,8 @@ dialog::backdrop {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
+  max-height: 260px;
+  overflow-y: auto;
 }
 
 .result-row {

@@ -41,8 +41,12 @@ export interface TrackDefinition {
   id: TrackId;
   name: string;
   location: string;
-  difficulty: 'Flow' | 'Technical' | 'Express';
+  difficulty: 'Flow' | 'Technical' | 'Express' | 'NASCAR';
   laps: number;
+  carCount?: number;          // defaults to 6; Speedway uses 20!
+  sensitiveCrashes?: boolean; // minor pack touches can spin & trigger pileups
+  maxBankRad?: number;        // steeper banking on superspeedway oval
+  bankScale?: number;
   roadWidth: number;
   runoffWidth: number;
   controlPoints: Array<[number, number, number]>;
@@ -99,27 +103,28 @@ export const TRACK_DEFS: TrackDefinition[] = [
     location: 'Amalfi Sunset Circuit',
     difficulty: 'Flow',
     laps: 3,
-    roadWidth: 18,
-    runoffWidth: 4.5,
+    carCount: 6,
+    roadWidth: 20,
+    runoffWidth: 4.8,
     accentHex: '#ff9642',
     tunnels: [{ startFrac: 0.62, endFrac: 0.695 }],
     bridges: [{ startFrac: 0.25, endFrac: 0.36 }],
     controlPoints: [
-      [0, 6, 0],
-      [0, 6, -95],
-      [12, 8, -195],
-      [68, 16, -265],
-      [158, 22, -278],
-      [232, 16, -230],
-      [262, 10, -142],
-      [226, 7, -65],
-      [260, 14, 15],
-      [300, 26, 105],
-      [265, 30, 196],
-      [172, 21, 240],
-      [88, 12, 200],
-      [32, 7, 138],
-      [4, 6, 78],
+      [0, 7, 0],
+      [0, 7, -140],
+      [18, 10, -285],
+      [98, 22, -388],
+      [230, 30, -408],
+      [340, 22, -335],
+      [382, 13, -206],
+      [330, 9, -95],
+      [380, 18, 22],
+      [438, 34, 152],
+      [388, 40, 288],
+      [252, 28, 350],
+      [128, 16, 290],
+      [48, 9, 200],
+      [6, 7, 114],
     ],
     palette: {
       skyZenith: '#1a4c8c',
@@ -158,27 +163,28 @@ export const TRACK_DEFS: TrackDefinition[] = [
     location: 'Dolomite High Pass',
     difficulty: 'Technical',
     laps: 3,
-    roadWidth: 17,
-    runoffWidth: 4.0,
+    carCount: 6,
+    roadWidth: 19,
+    runoffWidth: 4.5,
     accentHex: '#48c6ef',
     tunnels: [{ startFrac: 0.44, endFrac: 0.5 }],
     bridges: [{ startFrac: 0.78, endFrac: 0.865 }],
     controlPoints: [
-      [0, 14, 0],
-      [0, 15, -100],
-      [-28, 22, -192],
-      [-115, 36, -242],
-      [-198, 44, -205],
-      [-220, 34, -120],
-      [-155, 24, -68],
-      [-120, 28, 12],
-      [-198, 42, 76],
-      [-236, 52, 165],
-      [-172, 46, 250],
-      [-76, 30, 240],
-      [-16, 18, 178],
-      [18, 14, 108],
-      [10, 14, 52],
+      [0, 16, 0],
+      [0, 18, -145],
+      [-40, 28, -280],
+      [-168, 48, -352],
+      [-288, 58, -298],
+      [-322, 46, -175],
+      [-226, 32, -98],
+      [-175, 38, 18],
+      [-288, 56, 112],
+      [-342, 68, 240],
+      [-252, 60, 362],
+      [-112, 40, 348],
+      [-24, 24, 258],
+      [26, 18, 158],
+      [14, 16, 76],
     ],
     palette: {
       skyZenith: '#0f3c78',
@@ -217,27 +223,28 @@ export const TRACK_DEFS: TrackDefinition[] = [
     location: 'Cobalt Twilight GP',
     difficulty: 'Express',
     laps: 3,
-    roadWidth: 19,
-    runoffWidth: 4.5,
+    carCount: 6,
+    roadWidth: 21,
+    runoffWidth: 4.8,
     accentHex: '#2ef2c8',
     tunnels: [{ startFrac: 0.55, endFrac: 0.61 }],
     bridges: [{ startFrac: 0.19, endFrac: 0.30 }],
     controlPoints: [
-      [0, 5, 0],
-      [0, 5, -120],
-      [0, 7, -238],
-      [62, 12, -305],
-      [168, 12, -305],
-      [252, 8, -245],
-      [275, 5, -140],
-      [230, 5, -48],
-      [175, 6, 8],
-      [228, 10, 92],
-      [258, 10, 190],
-      [196, 8, 268],
-      [96, 6, 260],
-      [26, 5, 195],
-      [4, 5, 102],
+      [0, 6, 0],
+      [0, 6, -172],
+      [0, 9, -342],
+      [90, 15, -438],
+      [242, 15, -438],
+      [362, 10, -352],
+      [396, 6, -200],
+      [332, 6, -68],
+      [252, 8, 12],
+      [328, 13, 132],
+      [372, 13, 274],
+      [282, 10, 386],
+      [138, 8, 374],
+      [38, 6, 280],
+      [6, 6, 148],
     ],
     palette: {
       skyZenith: '#0a1b33',
@@ -270,6 +277,70 @@ export const TRACK_DEFS: TrackDefinition[] = [
       treeStyle: 'palm',
     },
   },
+  {
+    id: 'speedway',
+    name: 'Solis 500',
+    location: 'High-Bank Tri-Oval · 20 Laps',
+    difficulty: 'NASCAR',
+    laps: 20,
+    carCount: 20,
+    sensitiveCrashes: true,
+    maxBankRad: 0.34,  // dramatic Daytona-style ~19.5° corner banking!
+    bankScale: 2.35,
+    roadWidth: 30,     // wide 4-lane pack racing!
+    runoffWidth: 5.5,
+    accentHex: '#ffcb2e',
+    tunnels: [],
+    bridges: [],
+    controlPoints: [
+      [0, 5, 18],       // Frontstretch start/finish line
+      [0, 5, -145],     // Tri-oval dogleg entry
+      [10, 6, -295],
+      [58, 14, -440],   // Turn 1 steep bank entry
+      [185, 22, -520],  // Turn 1-2 apex
+      [340, 22, -510],  // Turn 2 exit
+      [455, 13, -415],
+      [485, 7, -230],   // Massive Backstretch
+      [485, 7, 0],
+      [485, 7, 230],
+      [452, 14, 415],   // Turn 3 bank entry
+      [335, 22, 515],   // Turn 3-4 apex
+      [182, 22, 515],   // Turn 4 exit
+      [58, 14, 430],
+      [14, 7, 275],     // Tri-oval frontstretch kink
+      [2, 5, 145],
+    ],
+    palette: {
+      skyZenith: '#104e9e',
+      skyMid: '#4893e0',
+      skyHorizon: '#ffd6a3',
+      sunColor: '#fff1d1',
+      sunDir: [-0.42, 0.38, -0.82],
+      fogColor: '#e6caa8',
+      fogDensity: 0.00072,
+      ambientSky: '#b7dbff',
+      ambientGround: '#877965',
+      ambientIntensity: 1.0,
+      sunIntensity: 1.85,
+      terrainColorA: '#4d7c3e',
+      terrainColorB: '#3a622e',
+      cliffColor: '#7e838a',
+      waterColor: '#1f7fa6',
+      waterDeepColor: '#10405c',
+      waterSunColor: '#fff0c7',
+      waterLevel: -12,
+      hasWater: false,
+      asphaltTint: '#363a42',
+      curbA: '#ffcb2e',
+      curbB: '#1c1f26',
+      barrierColor: '#e3e6ea',
+      lampColor: '#fff1cc',
+      isNight: false,
+      bloomStrength: 0.22,
+      bloomThreshold: 1.02,
+      treeStyle: 'palm',
+    },
+  },
 ];
 
 export function getTrackDef(id: TrackId): TrackDefinition {
@@ -283,7 +354,7 @@ function inRangeFrac(frac: number, ranges: TrackTunnel[]): boolean {
   return false;
 }
 
-export function buildTrack(id: TrackId, sampleCount = 720): BuiltTrack {
+export function buildTrack(id: TrackId, sampleCount = 840): BuiltTrack {
   const def = getTrackDef(id);
   const pts = def.controlPoints.map(([x, y, z]) => new THREE.Vector3(x, y, z));
   const curve = new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.48);
@@ -337,8 +408,10 @@ export function buildTrack(id: TrackId, sampleCount = 720): BuiltTrack {
     // Smooth corner banking (gentle so visuals & physics feel great)
     const inTunnel = inRangeFrac(frac, def.tunnels);
     const onBridge = inRangeFrac(frac, def.bridges);
-    const bankScale = inTunnel || onBridge ? 0.45 : 1.0;
-    const bankAngle = THREE.MathUtils.clamp(curv * 6.5 * bankScale, -0.17, 0.17);
+    const bankMult = def.bankScale ?? 1.0;
+    const maxBank = def.maxBankRad ?? 0.17;
+    const bankScale = (inTunnel || onBridge ? 0.45 : 1.0) * bankMult;
+    const bankAngle = THREE.MathUtils.clamp(curv * 6.5 * bankScale, -maxBank, maxBank);
 
     const up = baseUp.clone().applyAxisAngle(tangent, -bankAngle).normalize();
     const right = new THREE.Vector3().crossVectors(tangent, up).normalize();

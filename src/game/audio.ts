@@ -226,6 +226,39 @@ export class SoundEngine {
     }
   }
 
+  /** Massive crunching Daytona-classic wreck boom + metallic screech! */
+  public playCrashExplosion(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const t = this.ctx.currentTime;
+
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sawtooth';
+    sub.frequency.setValueAtTime(115, t);
+    sub.frequency.exponentialRampToValueAtTime(24, t + 0.52);
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(0.38, t);
+    sg.gain.exponentialRampToValueAtTime(0.001, t + 0.58);
+    sub.connect(sg).connect(this.masterGain);
+    sub.start(t);
+    sub.stop(t + 0.6);
+
+    if (this.noiseBuffer) {
+      const n = this.ctx.createBufferSource();
+      n.buffer = this.noiseBuffer;
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.setValueAtTime(1450, t);
+      f.frequency.exponentialRampToValueAtTime(420, t + 0.48);
+      f.Q.value = 1.1;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.36, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.52);
+      n.connect(f).connect(ng).connect(this.masterGain);
+      n.start(t);
+      n.stop(t + 0.55);
+    }
+  }
+
   public playShiftPop(): void {
     if (!this.initialized || !this.ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
     const t = this.ctx.currentTime;
