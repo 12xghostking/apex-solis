@@ -216,9 +216,9 @@ export function createRacer(
     hasPrevSkid: false,
     aiPreferredLane: lat,
     aiLaneTimer: 1.5 + Math.random() * 2.5,
-    // Bots are +10% faster & more aggressive!
-    aiPaceFactor: 1.06 + ((track.def.carCount ?? 6) - gridSlot) * 0.0055 + (Math.random() - 0.5) * 0.03,
-    aiAggression: 1.15 + Math.random() * 0.35,
+    // Bots are +30% faster & fiercely aggressive!
+    aiPaceFactor: 1.12 + ((track.def.carCount ?? 6) - gridSlot) * 0.006 + (Math.random() - 0.5) * 0.03,
+    aiAggression: 1.45 + Math.random() * 0.4,
   };
 
   syncRacerOrientation(racer, 1);
@@ -303,6 +303,10 @@ function syncRacerOrientation(racer: RacerState, blend: number): void {
   }
 }
 
+function sNearOrFallbackHalfWidth(track: BuiltTrack, s: number): number {
+  return track.sampleAtS(s).halfWidth;
+}
+
 export function computeAiInput(
   racer: RacerState,
   allRacers: RacerState[],
@@ -360,13 +364,13 @@ export function computeAiInput(
 
   racer.aiLaneTimer -= dt;
   if (racer.aiLaneTimer <= 0) {
-    racer.aiLaneTimer = 1.2 + Math.random() * 1.9; // faster aggressive lane switches
-    racer.aiPreferredLane = (Math.random() - 0.5) * (track.halfWidth * 1.32);
+    racer.aiLaneTimer = 0.65 + Math.random() * 0.95; // fierce rapid lane switches
+    racer.aiPreferredLane = (Math.random() - 0.5) * (sNearOrFallbackHalfWidth(track, racer.s) * 1.45);
   }
 
   const speedMag = Math.max(12, Math.abs(racer.speed));
-  const lookAheadDist = THREE.MathUtils.clamp(speedMag * 0.56 + 14, 18, 46);
-  const farDist = lookAheadDist + 24;
+  const lookAheadDist = THREE.MathUtils.clamp(speedMag * 0.52 + 13, 18, 48);
+  const farDist = lookAheadDist + 22;
 
   const sNear = track.sampleAtS(racer.s + lookAheadDist);
   const sFar = track.sampleAtS(racer.s + farDist);
@@ -374,25 +378,29 @@ export function computeAiInput(
   // If exiting pit lane after a stop, merge swiftly back left onto the track!
   let targetLane: number;
   if (racer.inPitLane) {
-    targetLane = track.halfWidth * 0.35;
+    targetLane = sNear.halfWidth * 0.3;
   } else {
-    // Aggressive apex dive & tight pack drafting
-    const apexBias = THREE.MathUtils.clamp(sNear.curvature * 165, -1, 1) * (sNear.halfWidth * 0.62);
-    targetLane = racer.aiPreferredLane * 0.38 + apexBias * 0.62;
+    // Hard apex diving & tight pack drafting
+    const apexBias = THREE.MathUtils.clamp(sNear.curvature * 195, -1, 1) * (sNear.halfWidth * 0.78);
+    targetLane = racer.aiPreferredLane * 0.3 + apexBias * 0.7;
 
-    // Aggressive late overtaking / side-by-side pack battle
+    // Aggressive late overtaking + defensive blocking against player behind!
     for (const other of allRacers) {
       if (other.id === racer.id) continue;
       let ds = other.s - racer.s;
       if (ds < -track.totalLength * 0.5) ds += track.totalLength;
       if (ds > track.totalLength * 0.5) ds -= track.totalLength;
-      if (other.crashed && ds > 2 && ds < 28 && Math.abs(other.lateral - targetLane) < 3.6) {
-        targetLane += other.lateral > targetLane ? -4.5 : 4.5;
-      } else if (ds > 2 && ds < 16 && Math.abs(other.lateral - targetLane) < 2.6) {
-        targetLane += other.lateral > targetLane ? -3.4 : 3.4;
+      if (other.crashed && ds > 2 && ds < 26 && Math.abs(other.lateral - targetLane) < 3.4) {
+        targetLane += other.lateral > targetLane ? -4.8 : 4.8;
+      } else if (ds > 2 && ds < 12 && Math.abs(other.lateral - targetLane) < 2.2) {
+        // Razor-close late pass moves!
+        targetLane += other.lateral > targetLane ? -2.8 : 2.8;
+      } else if (!isAttract && other.playerSlot >= 0 && ds < -3 && ds > -18 && Math.abs(other.lateral - racer.lateral) < 4.2) {
+        // Defensive block! Shift toward the player's lane to make them fight for the overtake!
+        targetLane = THREE.MathUtils.lerp(targetLane, other.lateral, 0.32);
       }
     }
-    targetLane = THREE.MathUtils.clamp(targetLane, -sNear.halfWidth + 1.8, sNear.halfWidth - 1.8);
+    targetLane = THREE.MathUtils.clamp(targetLane, -sNear.halfWidth + 1.4, sNear.halfWidth - 1.4);
   }
 
   const targetPt = sNear.pos.clone().addScaledVector(sNear.right, targetLane);
@@ -402,34 +410,34 @@ export function computeAiInput(
   while (yawErr > Math.PI) yawErr -= Math.PI * 2;
   while (yawErr < -Math.PI) yawErr += Math.PI * 2;
 
-  const steer = THREE.MathUtils.clamp(-yawErr * 2.55, -1, 1);
+  const steer = THREE.MathUtils.clamp(-yawErr * 3.1, -1, 1);
 
-  // Bots are genuinely +10% faster and push hard to win!
+  // Bots are genuinely +30% faster and push relentlessly!
   let rubber = 1.0;
   if (!isAttract && playerRef && !racer.isPlayer) {
     const gap = racer.totalProgress - playerRef.totalProgress;
-    if (gap > 140) rubber = 0.96;
-    else if (gap < -60) rubber = 1.12;
+    if (gap > 220) rubber = 0.98;
+    else if (gap < -40) rubber = 1.15;
   }
 
   const maxCurv = Math.max(sNear.absCurvature, sFar.absCurvature);
-  const cornerSpeed = Math.min(sNear.targetSpeed, sFar.targetSpeed) * racer.aiPaceFactor * rubber * 1.1;
+  const cornerSpeed = Math.min(sNear.targetSpeed, sFar.targetSpeed) * racer.aiPaceFactor * rubber * 1.30;
   const wantBoost =
-    racer.nitro > 28 &&
-    maxCurv < 0.011 &&
-    Math.abs(yawErr) < 0.16 &&
+    racer.nitro > 12 &&
+    maxCurv < 0.015 &&
+    Math.abs(yawErr) < 0.2 &&
     !isAttract;
 
   let throttle = 1;
   let brake = 0;
-  if (racer.speed > cornerSpeed + 9) {
-    throttle = 0.2;
-    brake = THREE.MathUtils.clamp((racer.speed - cornerSpeed) / 22, 0.2, 0.78);
-  } else if (racer.speed > cornerSpeed + 3) {
-    throttle = 0.7;
+  if (racer.speed > cornerSpeed + 15) {
+    throttle = 0.35;
+    brake = THREE.MathUtils.clamp((racer.speed - cornerSpeed) / 26, 0.18, 0.65);
+  } else if (racer.speed > cornerSpeed + 6) {
+    throttle = 0.85;
   }
 
-  const handbrake = Math.abs(yawErr) > 0.62 && racer.speed > 36;
+  const handbrake = Math.abs(yawErr) > 0.7 && racer.speed > 40;
 
   return {
     throttle,
@@ -789,12 +797,12 @@ export function stepRacerPhysics(
 
   // Compute longitudinal acceleration:
   // - Strong speed penalty on low HP forces smart pit stops!
-  // - AI bots run +10% faster to make packs aggressive & competitive!
+  // - AI bots run +30% faster to make packs aggressive & relentless!
   const surfaceDrag = racer.offTrack ? 1.85 : 1.0;
   const surfaceTopMult = racer.offTrack ? 0.72 : 1.0;
   const healthNorm = THREE.MathUtils.clamp(racer.health / 100, 0, 1);
   const healthMult = 0.34 + 0.66 * Math.pow(healthNorm, 0.85);
-  const aiBoostMult = racer.playerSlot < 0 ? 1.10 : 1.0;
+  const aiBoostMult = racer.playerSlot < 0 ? 1.30 : 1.0;
   const pitSpeedCap = racer.inPitLane ? 0.44 : 1.0;
   let topSpeed = racer.spec.topSpeed * aiBoostMult * surfaceTopMult * healthMult * pitSpeedCap;
   let accelMult = aiBoostMult * healthMult;
